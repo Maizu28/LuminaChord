@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
@@ -646,57 +648,62 @@ internal fun LandscapeLyricsPane(
     modifier: Modifier = Modifier,
     panel: @Composable (Modifier) -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            if (hasLyrics) {
-                panel(Modifier.fillMaxSize())
-            } else {
-                // Held at a fixed line rather than through
-                // [LyricsUnavailableLine] or [LyricsLoadingLine]: those fade
-                // out after a few seconds, which here would leave the whole
-                // column blank for as long as the track keeps playing.
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.6f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-        }
-        // While a pick is open the row below gives way to the bar: the two
-        // toggles in it would redraw the very lines the pick is indexing, and
-        // the status line is the one thing the bar's own Cancel and Share sit
-        // where.
-        if (picking) {
-            Box(Modifier.fillMaxWidth()) { pickBar() }
-        } else if (showBar) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Fixed slots either side whether or not the toggles are drawn, so
-            // the status line stays centred as lyrics arrive.
-            Box(Modifier.size(34.dp)) { if (hasLyrics) romanizationToggle() }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val compactBar = maxHeight < 260.dp
+        val placeholderFontSp = (minOf(maxHeight.value * 0.095f, maxWidth.value * 0.06f)).coerceIn(11.5f, 16f)
+        val slotSize = if (compactBar) (maxHeight * 0.165f).coerceIn(22.dp, 30.dp) else 34.dp
+        val barTopPad = if (compactBar) (maxHeight * 0.02f).coerceIn(2.dp, 6.dp) else 10.dp
+        val barBottomPad = if (compactBar) (maxHeight * 0.02f).coerceIn(2.dp, 5.dp) else 0.dp
+        val statusFontSp = if (compactBar) (maxHeight.value * 0.068f).coerceIn(10f, 14f).sp else null
+
+        Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth(),
             ) {
-                LyricsStatusWithChange(
-                    status = status,
-                    onStatusClick = onStatusClick,
-                )
+                if (hasLyrics) {
+                    panel(Modifier.fillMaxSize())
+                } else {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = placeholderFontSp.sp,
+                            lineHeight = (placeholderFontSp * 1.3f).sp,
+                        ),
+                        color = Color.White.copy(alpha = 0.6f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
+                    )
+                }
             }
-            Box(Modifier.size(34.dp)) { if (hasLyrics) translationToggle() }
-        }
+            if (picking) {
+                Box(Modifier.fillMaxWidth()) { pickBar() }
+            } else if (showBar) {
+                CompositionLocalProvider(LocalLyricControlSize provides slotSize) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = barTopPad, bottom = barBottomPad),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(slotSize)) { if (hasLyrics) romanizationToggle() }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = if (compactBar) 8.dp else 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LyricsStatusWithChange(
+                                status = status,
+                                onStatusClick = onStatusClick,
+                                fontSize = statusFontSp,
+                            )
+                        }
+                        Box(Modifier.size(slotSize)) { if (hasLyrics) translationToggle() }
+                    }
+                }
+            }
         }
     }
 }

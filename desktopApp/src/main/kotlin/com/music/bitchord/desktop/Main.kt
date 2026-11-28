@@ -1,6 +1,10 @@
 package com.music.bitchord.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import com.music.bitchord.desktop.edgedrop.DesktopEdgeDropNavRequest
+import com.music.bitchord.desktop.edgedrop.DesktopEdgeDropOverlayWindow
+import com.music.bitchord.desktop.edgedrop.EdgeDropManager
 import com.music.bitchord.ui.player.PlayerPlatform
 import com.music.bitchord.data.DebugLog
 import com.music.bitchord.data.TrackLog
@@ -74,6 +78,12 @@ fun main() {
 }
 
 private fun desktopMain() = application {
+    EdgeDropManager.startIfEnabled()
+    DisposableEffect(Unit) {
+        onDispose { EdgeDropManager.shutdown() }
+    }
+    val edgeDropEnabled by EdgeDropManager.enabled.collectAsState()
+
     // Closing puts the window away rather than ending the process, while there is a tray icon to
     // bring it back from — see [DesktopWindowVisibility].
     val visible by DesktopWindowVisibility.visible.collectAsState()
@@ -196,6 +206,15 @@ private fun desktopMain() = application {
         ) {
             BitChordDesktopApp()
         }
+    }
+
+    if (edgeDropEnabled) {
+        DesktopEdgeDropOverlayWindow(
+            onOpenSettingsPage = {
+                DesktopWindowVisibility.show()
+                DesktopEdgeDropNavRequest.requestSettingsPage()
+            },
+        )
     }
 }
 

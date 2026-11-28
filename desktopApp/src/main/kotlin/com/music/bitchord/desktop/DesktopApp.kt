@@ -51,6 +51,12 @@ import com.music.bitchord.desktop.sync.DesktopNowPlayingInfo
 import com.music.bitchord.desktop.sync.DesktopQueueSnapshot
 import com.music.bitchord.desktop.sync.LibrarySyncData
 import com.music.bitchord.desktop.sync.SyncedSongDto
+import com.music.bitchord.desktop.edgedrop.DesktopEdgeDropNavRequest
+import com.music.bitchord.desktop.edgedrop.DesktopEdgeDropSettingsScreen
+import com.music.bitchord.desktop.edgedrop.EdgeDropManager
+import com.music.bitchord.desktop.edgedrop.EdgeDropMusicBridge
+import com.music.bitchord.desktop.edgedrop.EdgeMusicCallbacks
+import com.music.bitchord.desktop.edgedrop.EdgeMusicSnapshot
 import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.ui.player.LyricsSidePanel
 import com.music.bitchord.ui.player.NowPlayingScreen
@@ -2858,6 +2864,7 @@ fun BitChordDesktopApp() {
             onQuit = {
                 // Native work first: the audio thread and the media controls are inside FFmpeg,
                 // WASAPI and WinRT, and exitProcess would unload those libraries under them.
+                EdgeDropManager.shutdown()
                 playbackEngine.shutdown()
                 DesktopWindowsMedia.stop()
                 exitProcess(0)
@@ -3631,6 +3638,50 @@ fun BitChordDesktopApp() {
             if (duration > 0) target.coerceIn(0L, duration) else target.coerceAtLeast(0L),
         )
         partySyncHolder[0]?.onLocalIntent()
+    }
+
+    val edgeDropNavTick by DesktopEdgeDropNavRequest.openSettingsRequest.collectAsState()
+    LaunchedEffect(edgeDropNavTick) {
+        if (edgeDropNavTick > 0L) {
+            openSettings()
+            overlays.settingsPage = DesktopSettingsPage.EDGE_DROP
+        }
+    }
+
+    SideEffect {
+        EdgeDropMusicBridge.callbacks = EdgeMusicCallbacks(
+            onTogglePlayPause = { if (effectiveSelectedSong != null) scope.launch { togglePlayPauseFromUser() } },
+            onNext = { scope.launch { playNext() } },
+            onPrevious = { scope.launch { playPrevious() } },
+            onSeek = { target -> scope.launch { seekPlayer(target) } },
+            onSelectLyricsProvider = { source -> lyricsOnly = source.label },
+            onSwitchToDesktop = { DesktopPlayerHost.selectAudioOutput(null) },
+            onSwitchToMobile = { DesktopPlayerHost.selectPeerOutput() },
+            onOpenMainPlayer = {
+                DesktopWindowVisibility.show()
+                overlays.nowPlaying = true
+            },
+            onOpenExternalMusicLink = { url ->
+                DesktopWindowVisibility.show()
+                DesktopExternalLinks.open(url)
+            },
+        )
+        EdgeDropMusicBridge.publish(
+            EdgeMusicSnapshot(
+                song = effectiveSelectedSong,
+                isPlaying = effectiveIsPlaying,
+                durationMs = effectiveDurationMs,
+                position = effectivePosition,
+                isMobileOutput = isMobileOutput,
+                mobileDeviceName = syncClients.firstOrNull()?.deviceName,
+                isMobilePaired = syncClients.isNotEmpty(),
+                lyrics = sharedLyrics,
+                lyricsSource = sharedLyricsSource,
+                lyricsProviderStates = providerStates,
+                lyricsUnavailable = sharedLyricsUnavailable,
+                syncedLyricsEnabled = syncedLyrics,
+            ),
+        )
     }
 
     class DesktopSyncSnapshotHolder {
@@ -4925,6 +4976,7 @@ fun BitChordDesktopApp() {
                                     onOpenLicenses = { overlays.settingsPage = DesktopSettingsPage.LICENSES },
                                     onOpenKeyboardShortcuts = { overlays.settingsPage = DesktopSettingsPage.KEYBOARD_SHORTCUTS },
                                     onOpenMobileSync = { overlays.settingsPage = DesktopSettingsPage.MOBILE_SYNC },
+                                    onOpenEdgeDropSettings = { overlays.settingsPage = DesktopSettingsPage.EDGE_DROP },
                                 )
                                 DesktopSettingsPage.EQUALIZER -> DesktopEqualizerDialog(onDismiss = ::goBack)
                                 DesktopSettingsPage.AUDIO_OUTPUT -> DesktopAudioOutputDialog(onDismiss = ::goBack)
@@ -4985,6 +5037,7 @@ fun BitChordDesktopApp() {
                                 DesktopSettingsPage.LICENSES -> DesktopLicensesPage(onDismiss = ::goBack)
                                 DesktopSettingsPage.KEYBOARD_SHORTCUTS -> DesktopKeyboardShortcutsDialog(onDismiss = ::goBack)
                                 DesktopSettingsPage.MOBILE_SYNC -> DesktopMobileSyncScreen(onDismiss = ::goBack)
+                                DesktopSettingsPage.EDGE_DROP -> DesktopEdgeDropSettingsScreen(onDismiss = ::goBack)
                             }
                             }
                         }
@@ -6949,6 +7002,7 @@ private fun DesktopSettingsScreen(
     onOpenLicenses: () -> Unit,
     onOpenKeyboardShortcuts: () -> Unit = {},
     onOpenMobileSync: () -> Unit = {},
+    onOpenEdgeDropSettings: () -> Unit = {},
 ) {
     var editingSource by remember { mutableStateOf<DesktopSourceConfig?>(null) }
     val sourceProbeKey = sourceConfigs
@@ -7471,6 +7525,18 @@ private fun DesktopSettingsScreen(
                         hideVolumeBar,
                         DesktopAppearanceSettings::setHideVolumeBar,
                     )
+                    val edgeDropSettings by EdgeDropManager.store.settings.collectAsState()
+                    SettingsToggle(
+                        "Edge-Drop (Laci Tepi Layar)",
+                        "Laci clipboard, Auto-Paste (Ctrl+V), Drag-Drop File Stack, Preview, Emoji & Mini-Player tepi layar",
+                        edgeDropSettings.enabled,
+                    ) { EdgeDropManager.setFeatureEnabled(it) }
+                    if (edgeDropSettings.enabled) {
+                        SettingsNavigationRow(
+                            "Pengaturan Edge-Drop",
+                            "${edgeDropSettings.edge.label} · Hotkey ${edgeDropSettings.hotkey.formatLabel()}",
+                        ) { onOpenEdgeDropSettings() }
+                    }
                 }
             }
             if (section == DesktopSettingsSection.AUDIO_QUALITY) item {

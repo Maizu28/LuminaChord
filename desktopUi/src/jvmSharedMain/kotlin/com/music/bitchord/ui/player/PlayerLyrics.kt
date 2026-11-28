@@ -33,6 +33,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -120,6 +121,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -560,11 +562,124 @@ private data class TranslationParticle(
  * lookup is still running is a fact, and one that says there are no lyrics is a
  * finding rather than a choice.
  */
+internal val LocalLyricControlSize = compositionLocalOf { 34.dp }
+internal val LocalLyricUserScale = compositionLocalOf { 1.0f }
+internal val LocalLyricContainBounds = compositionLocalOf { false }
+
+internal data class LyricViewportMetrics(
+    val baseScale: Float,
+    val lyricScale: Float,
+    val syncedFontSp: Float,
+    val unsyncedFontSp: Float,
+    val subFontSp: Float,
+    val backingFontSp: Float,
+    val sectionFontSp: Float,
+    val glowRoom: Dp,
+    val gutter: Dp,
+    val duetLane: Dp,
+    val subTuck: Dp,
+    val gapRowHeight: Dp,
+    val gapRowSpacing: Dp,
+    val gapDotSize: Dp,
+    val gapDotGap: Dp,
+    val fadeHeight: Dp,
+    val anchor: Dp,
+)
+
+/**
+ * Computes responsive lyric typography and viewport spacing metrics, clamping font sizes
+ * inside [maxWidthDp] and [maxHeightDp] when [containToBounds] is enabled so wrapped
+ * multi-line lyrics remain fully inside compact docks (e.g. Edge-Drop) without clipping.
+ */
+internal fun computeLyricViewportMetrics(
+    maxWidthDp: Float,
+    maxHeightDp: Float,
+    userScale: Float,
+    containToBounds: Boolean,
+    isSynced: Boolean,
+): LyricViewportMetrics {
+    val clampedUserScale = userScale.coerceIn(0.6f, 1.8f)
+    val widthRatio = (maxWidthDp * 0.086f) / 34f
+    val heightRatio = (maxHeightDp * 0.120f) / 34f
+    val baseScale = minOf(widthRatio, heightRatio).coerceIn(0.38f, 1.0f)
+
+    val effectiveSyncedSp = if (containToBounds) {
+        val containedHeightRatio = (maxHeightDp * 0.125f) / 34f
+        val containedBaseScale = minOf(widthRatio, containedHeightRatio).coerceIn(0.38f, 1.0f)
+        val innerWidthDp = (maxWidthDp - 16f).coerceAtLeast(60f)
+        val maxSpByWidth = (innerWidthDp * 0.145f).coerceIn(13f, 36f)
+        val maxSpByHeight = ((maxHeightDp - 12f).coerceAtLeast(48f) * 0.24f).coerceIn(13f, 36f)
+        val maxAllowedSp = minOf(36f, maxSpByWidth, maxSpByHeight)
+        (34f * containedBaseScale * clampedUserScale).coerceIn(10.5f, maxAllowedSp)
+    } else {
+        (34f * baseScale * clampedUserScale).coerceIn(10.5f, 46f)
+    }
+
+    val lyricScale = effectiveSyncedSp / 34f
+    val unsyncedFontSp = (effectiveSyncedSp * (30f / 34f)).coerceAtLeast(10f)
+    val subFontSp = (effectiveSyncedSp * (20f / 34f)).coerceAtLeast(9.5f)
+    val backingFontSp = (effectiveSyncedSp * (23f / 34f)).coerceAtLeast(10f)
+    val sectionFontSp = (11.5f * maxOf(baseScale, lyricScale)).coerceIn(9f, 14f)
+
+    val glowRoom = if (containToBounds) {
+        (GLOW_ROOM * lyricScale).coerceIn(2.dp, 6.dp)
+    } else {
+        (GLOW_ROOM * baseScale).coerceAtLeast(3.dp)
+    }
+    val gutter = if (containToBounds) {
+        (glowRoom + 4.dp).coerceAtMost(maxWidthDp.dp * 0.12f)
+    } else {
+        (maxWidthDp.dp * 0.068f).coerceIn(glowRoom + 4.dp, PLAYER_GUTTER)
+    }
+    val layoutScale = if (containToBounds) minOf(baseScale, 1f) else baseScale
+    val duetLane = if (containToBounds) {
+        (DUET_LANE * layoutScale).coerceAtMost(maxWidthDp.dp * 0.10f)
+    } else {
+        DUET_LANE * baseScale
+    }
+    val subTuck = SUB_LYRIC_TUCK * lyricScale
+    val gapRowHeight = (GAP_ROW_HEIGHT * layoutScale).coerceAtLeast(16.dp)
+    val gapRowSpacing = (GAP_ROW_SPACING * layoutScale).coerceAtLeast(6.dp)
+    val gapDotSize = (GAP_DOT_SIZE * layoutScale).coerceAtLeast(5.dp)
+    val gapDotGap = (GAP_DOT_GAP * layoutScale).coerceAtLeast(2.dp)
+    val fadeHeight = (maxHeightDp.dp * 0.13f).coerceIn(if (containToBounds) 6.dp else 8.dp, 28.dp)
+
+    val anchorFraction = if (containToBounds && maxHeightDp < 180f) {
+        val compactness = ((maxHeightDp - 90f) / 90f).coerceIn(0f, 1f)
+        val wrapHeadroom = 1f - ((lyricScale - 0.42f) / 0.40f).coerceIn(0f, 1f) * 0.55f
+        (0.12f + compactness * 0.16f) * wrapHeadroom
+    } else {
+        0.30f + ((maxHeightDp - 130f) / 170f).coerceIn(0f, 1f) * (LINE_ANCHOR_FRACTION - 0.30f)
+    }
+    val anchor = if (isSynced) maxHeightDp.dp * anchorFraction else (40.dp * layoutScale).coerceAtLeast(10.dp)
+
+    return LyricViewportMetrics(
+        baseScale = baseScale,
+        lyricScale = lyricScale,
+        syncedFontSp = effectiveSyncedSp,
+        unsyncedFontSp = unsyncedFontSp,
+        subFontSp = subFontSp,
+        backingFontSp = backingFontSp,
+        sectionFontSp = sectionFontSp,
+        glowRoom = glowRoom,
+        gutter = gutter,
+        duetLane = duetLane,
+        subTuck = subTuck,
+        gapRowHeight = gapRowHeight,
+        gapRowSpacing = gapRowSpacing,
+        gapDotSize = gapDotSize,
+        gapDotGap = gapDotGap,
+        fadeHeight = fadeHeight,
+        anchor = anchor,
+    )
+}
+
 @Composable
 internal fun LyricsStatusWithChange(
     status: String,
     /** Present when [status] names something the reader can switch away from. */
     onStatusClick: (() -> Unit)? = null,
+    fontSize: TextUnit? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
@@ -572,9 +687,10 @@ internal fun LyricsStatusWithChange(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val baseStyle = MaterialTheme.typography.titleMedium
         Text(
             text = status,
-            style = MaterialTheme.typography.titleMedium,
+            style = if (fontSize != null) baseStyle.copy(fontSize = fontSize, lineHeight = fontSize * 1.25f) else baseStyle,
             color = LocalPlayerTint.current.copy(alpha = 0.55f),
             textDecoration = if (onStatusClick != null) TextDecoration.Underline else null,
             maxLines = 1,
@@ -1498,6 +1614,9 @@ internal fun TranslationToggleButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val controlSize = LocalLyricControlSize.current
+    val iconSize = controlSize * (19f / 34f)
+    val spinnerSize = controlSize * (16f / 34f)
     val active = showingTranslation || state is LyricsTranslationUiState.Loading
     val tint = when {
         !enabled || state is LyricsTranslationUiState.SameLanguage -> LocalPlayerTint.current.copy(alpha = 0.42f)
@@ -1510,7 +1629,7 @@ internal fun TranslationToggleButton(
     )
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(controlSize)
             .clip(CircleShape)
             .background(LocalPlayerTint.current.copy(alpha = discAlpha))
             .clickable(
@@ -1523,7 +1642,7 @@ internal fun TranslationToggleButton(
     ) {
         if (state is LyricsTranslationUiState.Loading) {
             CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(spinnerSize),
                 color = tint,
                 strokeWidth = 1.7.dp,
             )
@@ -1535,7 +1654,7 @@ internal fun TranslationToggleButton(
                     else Res.string.translate_lyrics,
                 ),
                 tint = tint,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(iconSize),
             )
         }
     }
@@ -1549,6 +1668,9 @@ internal fun RomanizationToggleButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val controlSize = LocalLyricControlSize.current
+    val iconSize = controlSize * (19f / 34f)
+    val spinnerSize = controlSize * (16f / 34f)
     val active = showingRomanization || state is LyricsTranslationUiState.Loading
     val tint = when {
         !enabled || state is LyricsTranslationUiState.SameLanguage -> LocalPlayerTint.current.copy(alpha = 0.42f)
@@ -1561,7 +1683,7 @@ internal fun RomanizationToggleButton(
     )
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(controlSize)
             .clip(CircleShape)
             .background(LocalPlayerTint.current.copy(alpha = discAlpha))
             .clickable(
@@ -1574,7 +1696,7 @@ internal fun RomanizationToggleButton(
     ) {
         if (state is LyricsTranslationUiState.Loading) {
             CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(spinnerSize),
                 color = tint,
                 strokeWidth = 1.7.dp,
             )
@@ -1586,7 +1708,7 @@ internal fun RomanizationToggleButton(
                     else Res.string.romanize_lyrics,
                 ),
                 tint = tint,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(iconSize),
             )
         }
     }
@@ -1700,21 +1822,21 @@ private fun LyricsSkeleton(modifier: Modifier = Modifier) {
         // No gutter of its own: the list this stands in for bleeds out to the
         // panel's full width and puts the gutter back as content padding, so
         // the words land level with the panel's own edge and so does this.
-        modifier.padding(top = 40.dp),
+        modifier,
     ) {
-        // Every bar sweeps against the width of the column rather than its own,
-        // so one band crosses the whole page. Measured per bar, a short row
-        // lights end to end in the time a long one takes to get halfway, and
-        // the block reads as a row of separate things loading separately.
+        val skScale = (minOf(maxHeight.value * 0.12f, maxWidth.value * 0.086f) / 34f).coerceIn(0.38f, 1.0f)
         val column = maxWidth
-        Column(verticalArrangement = Arrangement.spacedBy(SKELETON_BLOCK_GAP)) {
+        Column(
+            modifier = Modifier.padding(top = (40.dp * skScale).coerceAtLeast(8.dp)),
+            verticalArrangement = Arrangement.spacedBy((SKELETON_BLOCK_GAP * skScale).coerceAtLeast(10.dp)),
+        ) {
             SKELETON_BLOCKS.forEach { rows ->
-                Column(verticalArrangement = Arrangement.spacedBy(SKELETON_LEADING)) {
+                Column(verticalArrangement = Arrangement.spacedBy((SKELETON_LEADING * skScale).coerceAtLeast(5.dp))) {
                     rows.forEach { fraction ->
                         Box(
                             Modifier
                                 .fillMaxWidth(fraction)
-                                .height(SKELETON_BAR)
+                                .height((SKELETON_BAR * skScale).coerceAtLeast(10.dp))
                                 .clip(RoundedCornerShape(4.dp))
                                 // Read in the draw block, not the body: a
                                 // pageful of these would otherwise recompose on
@@ -2020,10 +2142,14 @@ internal fun LyricsPanel(
         if (looking) {
             LyricsSkeleton(empty)
         } else {
-            Box(empty, contentAlignment = Alignment.Center) {
+            BoxWithConstraints(empty, contentAlignment = Alignment.Center) {
+                val emptySp = (minOf(maxHeight.value * 0.095f, maxWidth.value * 0.06f)).coerceIn(11.5f, 16f)
                 Text(
                     text = stringResource(Res.string.no_lyrics_for_track),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = emptySp.sp,
+                        lineHeight = (emptySp * 1.3f).sp,
+                    ),
                     color = Color.White.copy(alpha = 0.6f),
                 )
             }
@@ -2031,21 +2157,38 @@ internal fun LyricsPanel(
         return
     }
 
-    // Measured here, in the same pass as the list, rather than read back from the
-    // list's layout info: that is 0 on the first frame, so the insets it fed were
-    // wrong exactly when the panel first placed the playing line, which then sat at
-    // the top until the next handover moved it to the centre.
+    val userTextScale = LocalLyricUserScale.current
+    val containToBounds = LocalLyricContainBounds.current
+
+    // Measured here, in the same pass as the list, so typography, gutters,
+    // glow insets, and anchor respond proportionally (by percentage) to the
+    // actual viewport width and height on any desktop or Edge-Drop dock.
     BoxWithConstraints(modifier) {
-    // Synced lines are followed a little above the middle of the panel; the top
-    // inset *is* that anchor, so an item scrolled to offset 0 sits on it and the
-    // opening line can reach it too. Unsynced lyrics are read, not followed, and
-    // keep the old top-anchored inset.
-    val anchor = if (isSynced) lyricAnchor(maxHeight) else 40.dp
+    val metrics = computeLyricViewportMetrics(
+        maxWidthDp = maxWidth.value,
+        maxHeightDp = maxHeight.value,
+        userScale = userTextScale,
+        containToBounds = containToBounds,
+        isSynced = isSynced,
+    )
+    val lyricScale = metrics.lyricScale
+    val glowRoom = metrics.glowRoom
+    val gutter = metrics.gutter
+    val duetLane = metrics.duetLane
+    val subTuck = metrics.subTuck
+    val gapRowHeight = metrics.gapRowHeight
+    val gapRowSpacing = metrics.gapRowSpacing
+    val gapDotSize = metrics.gapDotSize
+    val gapDotGap = metrics.gapDotGap
+    val fadeHeight = metrics.fadeHeight
+    val anchor = metrics.anchor
+    val horizontalContentPad = if (containToBounds) 2.dp else (gutter - glowRoom).coerceAtLeast(0.dp)
+
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .bleedHorizontally(PLAYER_GUTTER)
+            .then(if (containToBounds) Modifier.clipToBounds() else Modifier.bleedHorizontally(gutter))
             .nestedScroll(controlsOnScroll)
             .nestedScroll(keepScroll)
             // Browsing leaves taps to each lyric row's seek action throughout
@@ -2053,15 +2196,16 @@ internal fun LyricsPanel(
             // below takes taps at the initial pass, so while a pick is open it
             // would swallow every choice before the row ever saw it.
             .revealLyricsControlsOnTap(!controlsOpen && !picking, onBottomHalfTap)
-            .fadingEdges(),
-        // Each row carries GLOW_ROOM of its own inset for the halo, so the
+            .fadingEdges(fadeHeight),
+        // Each row carries glowRoom of its own inset for the halo, so the
         // list hands that much back — otherwise the lines would sit a glow's
-        // width further apart and further in than they used to.
+        // width further apart and further in than they used to. In contained
+        // docks (Edge-Drop) we stay strictly inside card bounds without bleeding.
         contentPadding = PaddingValues(
-            top = (anchor - GLOW_ROOM).coerceAtLeast(0.dp),
-            bottom = maxHeight * 0.8f,
-            start = PLAYER_GUTTER - GLOW_ROOM,
-            end = PLAYER_GUTTER - GLOW_ROOM,
+            top = (anchor - glowRoom).coerceAtLeast(0.dp),
+            bottom = if (containToBounds) maxHeight * 0.65f else maxHeight * 0.8f,
+            start = horizontalContentPad,
+            end = horizontalContentPad,
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
@@ -2071,21 +2215,21 @@ internal fun LyricsPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (index == 0) 6.dp else 24.dp, bottom = 8.dp)
-                        .padding(horizontal = GLOW_ROOM),
+                        .padding(top = if (index == 0) (6.dp * lyricScale) else (24.dp * lyricScale), bottom = 8.dp * lyricScale)
+                        .padding(horizontal = glowRoom),
                 ) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.White.copy(alpha = 0.14f))
-                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                            .padding(horizontal = (11.dp * lyricScale).coerceAtLeast(6.dp), vertical = (4.dp * lyricScale).coerceAtLeast(2.dp)),
                     ) {
                         Text(
                             text = sectionTitle.uppercase(),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 letterSpacing = 1.3.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
+                                fontSize = metrics.sectionFontSp.sp,
                             ),
                             color = Color.White.copy(alpha = 0.9f),
                         )
@@ -2189,7 +2333,7 @@ internal fun LyricsPanel(
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
-                        .height((GAP_ROW_HEIGHT + GAP_ROW_SPACING) * swell)
+                        .height((gapRowHeight + gapRowSpacing) * swell)
                         .clipToBounds(),
                 ) {
                 Box(
@@ -2204,10 +2348,10 @@ internal fun LyricsPanel(
                         ) { onSeekToLine(line.timeMs) }
                         // Matches the inset every sung line carries, so the
                         // rhythm of the list doesn't break at a break.
-                        .padding(GLOW_ROOM)
+                        .padding(glowRoom)
                         .size(
-                            width = GAP_DOT_SIZE * 3 + GAP_DOT_GAP * 2,
-                            height = GAP_DOT_SIZE,
+                            width = gapDotSize * 3 + gapDotGap * 2,
+                            height = gapDotSize,
                         )
                         .graphicsLayer {
                             val grow = GAP_REST_SCALE + (1f - GAP_REST_SCALE) * swell
@@ -2223,8 +2367,8 @@ internal fun LyricsPanel(
                             val span = (until - line.timeMs).coerceAtLeast(1L)
                             val through = gapFill.value.takeUnless { it == GAP_RUNNING }
                                 ?: ((clock.longValue - line.timeMs).toFloat() / span).coerceIn(0f, 1f)
-                            val radius = GAP_DOT_SIZE.toPx() / 2f
-                            val stride = (GAP_DOT_SIZE + GAP_DOT_GAP).toPx()
+                            val radius = gapDotSize.toPx() / 2f
+                            val stride = (gapDotSize + gapDotGap).toPx()
                             repeat(GAP_DOTS) { dot ->
                                 // Each dot owns its share of the break and
                                 // fills across it, so they light left to right.
@@ -2245,15 +2389,15 @@ internal fun LyricsPanel(
                 val alignEnd = duet && line.alignment == LyricAlignment.End
                 val style = if (isSynced) {
                     MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 34.sp,
-                        lineHeight = 41.sp,
+                        fontSize = metrics.syncedFontSp.sp,
+                        lineHeight = (metrics.syncedFontSp * (41f / 34f)).sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
                     )
                 } else {
                     MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 30.sp,
-                        lineHeight = 38.sp,
+                        fontSize = metrics.unsyncedFontSp.sp,
+                        lineHeight = (metrics.unsyncedFontSp * (38f / 30f)).sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
                     )
@@ -2302,8 +2446,8 @@ internal fun LyricsPanel(
                     // before the layer below so the row scales about the edge
                     // it is actually written from.
                     .padding(
-                        start = if (duet && alignEnd) DUET_LANE else 0.dp,
-                        end = if (duet && !alignEnd) DUET_LANE else 0.dp,
+                        start = if (duet && alignEnd) duetLane else 0.dp,
+                        end = if (duet && !alignEnd) duetLane else 0.dp,
                     )
                     .graphicsLayer {
                         scaleX = scale
@@ -2387,8 +2531,8 @@ internal fun LyricsPanel(
                 // seeks to the same place.
                 val sub = subReveal.lines?.getOrNull(index)
                 val subStyle = style.copy(
-                    fontSize = SUB_LYRIC_FONT_SIZE,
-                    lineHeight = SUB_LYRIC_LINE_HEIGHT,
+                    fontSize = metrics.subFontSp.sp,
+                    lineHeight = (metrics.subFontSp * (25f / 20f)).sp,
                     fontWeight = FontWeight.Bold,
                 )
                 // The answering voice is only on screen while it is being sung,
@@ -2445,7 +2589,7 @@ internal fun LyricsPanel(
                         synced = isSynced,
                         browsing = browsing,
                         glowAlpha = glow,
-                        room = GLOW_ROOM,
+                        room = glowRoom,
                         alignEnd = alignEnd,
                         laneLocked = duet,
                         modifier = Modifier.fillMaxWidth(),
@@ -2477,8 +2621,8 @@ internal fun LyricsPanel(
                                 .revealBelow(subReveal.progress)
                                 // Tucked up into the lead's glow inset so the
                                 // pair reads as one line in two scripts.
-                                .padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = GLOW_ROOM)
-                                .offset(y = -SUB_LYRIC_TUCK)
+                                .padding(start = glowRoom, end = glowRoom, bottom = glowRoom)
+                                .offset(y = -subTuck)
                                 .graphicsLayer { alpha = SUB_LYRIC_ALPHA },
                         )
                     }
@@ -2492,8 +2636,8 @@ internal fun LyricsPanel(
                                 line = backing.withoutBracketPunctuation(),
                                 clock = clock,
                                 style = voiceStyle(style.copy(
-                                    fontSize = BACKING_FONT_SIZE,
-                                    lineHeight = BACKING_LINE_HEIGHT,
+                                    fontSize = metrics.backingFontSp.sp,
+                                    lineHeight = (metrics.backingFontSp * (29f / 23f)).sp,
                                 ), backing.text, alignEnd, duet),
                                 isActive = isActive,
                                 sung = sung,
@@ -2513,7 +2657,7 @@ internal fun LyricsPanel(
                                     // No top inset: the lead's own bottom room is
                                     // the gap, which leaves the two voices closer
                                     // to each other than to the rows either side.
-                                    .padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = GLOW_ROOM)
+                                    .padding(start = glowRoom, end = glowRoom, bottom = glowRoom)
                                     .graphicsLayer { alpha = BACKING_ALPHA },
                             )
                             sub?.background
@@ -2523,8 +2667,8 @@ internal fun LyricsPanel(
                                         line = subBacking.withoutBracketPunctuation(),
                                         clock = clock,
                                         style = voiceStyle(subStyle.copy(
-                                            fontSize = SUB_BACKING_FONT_SIZE,
-                                            lineHeight = SUB_BACKING_LINE_HEIGHT,
+                                            fontSize = (16f * lyricScale).coerceAtLeast(9.5f).sp,
+                                            lineHeight = (21f * lyricScale).coerceAtLeast(12.5f).sp,
                                         ), subBacking.text, alignEnd, duet),
                                         isActive = isActive,
                                         sung = sung,
@@ -2538,8 +2682,8 @@ internal fun LyricsPanel(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .revealBelow(subReveal.progress)
-                                            .padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = GLOW_ROOM)
-                                            .offset(y = -SUB_LYRIC_TUCK)
+                                            .padding(start = glowRoom, end = glowRoom, bottom = glowRoom)
+                                            .offset(y = -subTuck)
                                             .graphicsLayer { alpha = BACKING_ALPHA * SUB_LYRIC_ALPHA },
                                     )
                                 }

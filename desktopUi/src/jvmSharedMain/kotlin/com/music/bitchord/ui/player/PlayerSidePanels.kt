@@ -3,6 +3,7 @@ package com.music.bitchord.ui.player
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,8 @@ fun LyricsSidePanel(
     onSelectLyricsProvider: (LyricsSource) -> Unit,
     lyricsUnavailable: Boolean,
     onSeek: (Long) -> Unit,
+    userTextScale: Float = 1.0f,
+    containToBounds: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
@@ -108,20 +111,25 @@ fun LyricsSidePanel(
                     // Controls always open, as in the landscape player: there
                     // is no transport hidden behind these lines for a tap to
                     // bring back.
-                    LyricsPanel(
-                        lines = lyrics.orEmpty(),
-                        subLines = lyricsTranslation.subLines,
-                        trackKey = song.videoId,
-                        playhead = lyricsPlayhead,
-                        looking = !lyricsUnavailable,
-                        isPlaying = isPlaying && position.advancing,
-                        onSeekToLine = seekToLyric,
-                        controlsOpen = true,
-                        onRevealControls = {},
-                        onHideControls = {},
-                        translationProgress = particleProgress,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    CompositionLocalProvider(
+                        LocalLyricUserScale provides userTextScale,
+                        LocalLyricContainBounds provides containToBounds,
+                    ) {
+                        LyricsPanel(
+                            lines = lyrics.orEmpty(),
+                            subLines = lyricsTranslation.subLines,
+                            trackKey = song.videoId,
+                            playhead = lyricsPlayhead,
+                            looking = !lyricsUnavailable,
+                            isPlaying = isPlaying && position.advancing,
+                            onSeekToLine = seekToLyric,
+                            controlsOpen = true,
+                            onRevealControls = {},
+                            onHideControls = {},
+                            translationProgress = particleProgress,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

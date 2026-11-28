@@ -69,4 +69,5 @@ internal enum class DesktopSettingsPage {
     LICENSES,
     KEYBOARD_SHORTCUTS,
     MOBILE_SYNC,
+    EDGE_DROP,
 }

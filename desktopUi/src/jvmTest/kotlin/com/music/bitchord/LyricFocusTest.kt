@@ -2,7 +2,9 @@ package com.music.bitchord
 
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.ui.player.activeLyricRows
+import com.music.bitchord.ui.player.computeLyricViewportMetrics
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricFocusTest {
@@ -46,5 +48,58 @@ class LyricFocusTest {
         assertEquals(listOf(2), activeLyricRows(overlap, 5_500))
         assertEquals(listOf(0), activeLyricRows(overlap, 1_500))
         assertEquals(emptyList<Int>(), activeLyricRows(overlap, 500))
+    }
+
+    @Test fun containedMetricsScaleWithUserPreferenceWithoutExceedingBounds() {
+        val compactSmall = computeLyricViewportMetrics(
+            maxWidthDp = 440f,
+            maxHeightDp = 128f,
+            userScale = 0.7f,
+            containToBounds = true,
+            isSynced = true,
+        )
+        val compactDefault = computeLyricViewportMetrics(
+            maxWidthDp = 440f,
+            maxHeightDp = 128f,
+            userScale = 1.0f,
+            containToBounds = true,
+            isSynced = true,
+        )
+        val compactMax = computeLyricViewportMetrics(
+            maxWidthDp = 440f,
+            maxHeightDp = 128f,
+            userScale = 1.8f,
+            containToBounds = true,
+            isSynced = true,
+        )
+
+        assertTrue(compactSmall.syncedFontSp < compactDefault.syncedFontSp)
+        assertTrue(compactMax.syncedFontSp > compactDefault.syncedFontSp)
+        // Even at 180% user scale on a compact 128dp tall dock, font size stays safely bounded so wrapped lines fit cleanly
+        assertTrue(compactMax.syncedFontSp <= 28f)
+        // At 180% with larger text in compact dock, top anchor tightens to leave vertical room for wrapped lines
+        assertTrue(compactMax.anchor <= compactDefault.anchor)
+
+        val sideMax = computeLyricViewportMetrics(
+            maxWidthDp = 226f,
+            maxHeightDp = 320f,
+            userScale = 1.8f,
+            containToBounds = true,
+            isSynced = true,
+        )
+        assertTrue(sideMax.syncedFontSp <= 31f)
+        assertTrue(sideMax.duetLane.value <= 22.6f)
+    }
+
+    @Test fun uncontainedMetricsPreserveBaselineWhenUserScaleIsDefault() {
+        val full = computeLyricViewportMetrics(
+            maxWidthDp = 640f,
+            maxHeightDp = 720f,
+            userScale = 1.0f,
+            containToBounds = false,
+            isSynced = true,
+        )
+        assertEquals(34f, full.syncedFontSp, 0.01f)
+        assertEquals(1.0f, full.lyricScale, 0.001f)
     }
 }
