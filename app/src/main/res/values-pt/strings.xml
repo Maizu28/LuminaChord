@@ -1293,12 +1293,6 @@
     </plurals>
     <string name="party_queue_full">A fila está cheia (máximo de %d músicas na festa)</string>
 
-    <string name="paxsenix_api_key">PaxSenix API key</string>
-
-    <string name="paxsenix_api_key_configured">PaxSenix API key — configured</string>
-
-    <string name="paxsenix_api_key_missing">PaxSenix API key — optional, not configured</string>
-
 
 
 
@@ -1576,4 +1570,113 @@
     <string name="drive_backup_row_subtitle">Backup e sincronização do Replay entre seus dispositivos</string>
     <string name="drive_over_cellular">Sincronizar usando dados móveis</string>
     <string name="drive_over_cellular_subtitle">Quando desativado, as sincronizações automáticas aguardam o Wi-Fi</string>
+    <string name="automix_art_transition">Transição de capa</string>
+    <string name="automix_art_transition_subtitle">Funde suavemente as capas entre faixas durante o AutoMix.</string>
+    <string name="automix_mini_art_transition">Transição de capa no miniplayer</string>
+    <string name="automix_mini_art_transition_subtitle">Mostra transições de capa no miniplayer durante o AutoMix.</string>
+    <string name="show_best_part">Botão Melhor parte</string>
+    <string name="show_best_part_subtitle">Um botão na capa que pula para a parte da música mais repetida</string>
+    <string name="replay_year_open">Abrir seu Replay %1$s</string>
+    <string name="replay_year_building">Montando seu ano…</string>
+    <string name="replay_year_opener_start">Seu</string>
+    <string name="replay_year_opener_end">no LuminaChord</string>
+    <string name="replay_year_opener_detail">Vamos relembrar o que você ouviu.</string>
+    <string name="replay_year_minutes_start">Este ano você ouviu por</string>
+    <plurals name="replay_year_minutes_word">
+        <item quantity="one">minuto</item>
+        <item quantity="many">minutos</item>
+        <item quantity="other">minutos</item>
+    </plurals>
+    <string name="replay_year_minutes_days_start">Isso dá</string>
+    <string name="replay_year_minutes_days_value">%1$s dias</string>
+    <string name="replay_year_minutes_hours_value">%1$s horas</string>
+    <string name="replay_year_minutes_days_end">de música.</string>
+    <string name="replay_year_busiest_start">Seu maior dia foi</string>
+    <string name="replay_year_busiest_minutes">%1$s minutos de música em um dia</string>
+    <string name="replay_year_busiest_song">Principalmente %1$s</string>
+    <string name="replay_year_clock_start">Você ganhava vida por volta das</string>
+    <string name="replay_year_night_owl">Coruja noturna</string>
+    <string name="replay_year_night_owl_detail">Grande parte do que você ouviu foi depois das 22h.</string>
+    <string name="replay_year_early_bird">Madrugador</string>
+    <string name="replay_year_early_bird_detail">Seus dias começavam com música antes das 10h.</string>
+    <string name="replay_year_golden_hour">Hora dourada</string>
+    <string name="replay_year_golden_hour_detail">Era à noite que a música aparecia.</string>
+    <string name="replay_year_daytime">Sonhador diurno</string>
+    <string name="replay_year_daytime_detail">Você manteve a música tocando o dia todo.</string>
+    <string name="replay_year_all_day">O tempo todo</string>
+    <string name="replay_year_all_day_detail">Manhã, tarde ou noite, algo estava tocando.</string>
+    <string name="replay_year_genres_start">Seu som deste ano</string>
+    <string name="replay_year_artist_start">Seu artista principal deste ano foi…</string>
+    <string name="replay_year_minutes_together">%1$s minutos juntos</string>
+    <string name="replay_year_top_artists">Seus principais artistas</string>
+    <string name="replay_year_song_start">E sua música do ano…</string>
+    <plurals name="replay_year_played_times">
+        <item quantity="one">Tocada %1$s vez</item>
+        <item quantity="many">Tocada %1$s vezes</item>
+        <item quantity="other">Tocada %1$s vezes</item>
+    </plurals>
+    <string name="replay_year_top_songs">O resto das suas principais músicas</string>
+    <string name="replay_year_albums">Álbuns em que você morou</string>
+    <string name="replay_year_months">Seu ano, mês a mês</string>
+    <string name="replay_year_discovery_start">Este ano você explorou</string>
+    <plurals name="replay_year_songs_word">
+        <item quantity="one">música</item>
+        <item quantity="many">músicas</item>
+        <item quantity="other">músicas</item>
+    </plurals>
+    <plurals name="replay_year_artists_word">
+        <item quantity="one">artista</item>
+        <item quantity="many">artistas</item>
+        <item quantity="other">artistas</item>
+    </plurals>
+    <plurals name="replay_year_albums_word">
+        <item quantity="one">álbum</item>
+        <item quantity="many">álbuns</item>
+        <item quantity="other">álbuns</item>
+    </plurals>
+    <string name="replay_year_summary_title">Seu %1$s</string>
+    <string name="replay_year_summary_artists">Principais artistas</string>
+    <string name="replay_year_summary_songs">Principais músicas</string>
+    <string name="replay_year_summary_minutes">Minutos ouvidos</string>
+    <string name="replay_year_mute">Silenciar a história</string>
+    <string name="replay_year_unmute">Ativar o som da história</string>
+    <string name="desktop_sync_section">LuminaChord for Desktop</string>
+    <string name="desktop_sync_page_title">LuminaChord for Desktop</string>
+    <string name="desktop_sync_status_connected">Connected</string>
+    <string name="desktop_sync_status_disconnected">Not connected</string>
+    <string name="desktop_sync_status_searching">Searching for desktop…</string>
+    <string name="desktop_sync_subtitle">Sync playlists, favorites, and history with your PC</string>
+    <string name="desktop_sync_connection_group">Desktop Connection</string>
+    <string name="desktop_sync_connect">Connect</string>
+    <string name="desktop_sync_disconnect">Disconnect</string>
+    <string name="desktop_sync_ip_label">Desktop IP Address</string>
+    <string name="desktop_sync_ip_hint">192.168.1.5</string>
+    <string name="desktop_sync_port_label">Port</string>
+    <string name="desktop_sync_port_hint">8080</string>
+    <string name="desktop_sync_pairing_code_label">Pairing Code</string>
+    <string name="desktop_sync_pairing_code_hint">6-digit code</string>
+    <string name="desktop_sync_auto_discover">Auto-discover on Wi-Fi</string>
+    <string name="desktop_sync_auto_discover_sub">Find LuminaChord running on your local network</string>
+    <string name="desktop_sync_sync_now">Sync Now</string>
+    <string name="desktop_sync_last_synced">Last synced: %1$s</string>
+    <string name="desktop_sync_never">Never</string>
+    <string name="desktop_sync_options_header">Sync Options</string>
+    <string name="desktop_sync_playlists">Sync Playlists</string>
+    <string name="desktop_sync_playlists_sub">Sync custom and offline playlists with desktop</string>
+    <string name="desktop_sync_favorites">Sync Favorites</string>
+    <string name="desktop_sync_favorites_sub">Synchronize liked tracks and bookmarked items</string>
+    <string name="desktop_sync_history">Sync Listening History</string>
+    <string name="desktop_sync_history_sub">Keep playback stats and history in sync across devices</string>
+    <string name="desktop_sync_now_playing">Share Now Playing state</string>
+    <string name="desktop_sync_now_playing_sub">See and control playback from both devices</string>
+    <string name="desktop_sync_success">Synchronization completed successfully</string>
+    <string name="desktop_sync_error">Could not reach desktop app at %1$s</string>
+    <string name="download_format">Download format</string>
+    <string name="download_format_dialog_subtitle">Lossless FLAC tracks remain FLAC when available; other tracks save in the selected format.</string>
+    <string name="download_format_mp3_detail">Universal compatibility across players &amp; devices</string>
+    <string name="download_format_webm_detail">Compact Opus audio in a WebM container</string>
+    <string name="download_folder">Download folder</string>
+    <string name="download_folder_all_subtitle">/storage/emulated/0/LuminaChord/Music (follows Local Music)</string>
+    <string name="download_folder_custom_subtitle">%1$s · Also used for downloads</string>
+    <string name="all_files_permission_required_save">Allow All Files Access or choose a Local Music folder to keep downloads outside app data.</string>
 </resources>

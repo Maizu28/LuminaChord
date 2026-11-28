@@ -1,5 +1,5 @@
 #define MyAppName "LuminaChord"
-#define MyAppVersion "1.10"
+#define MyAppVersion "1.10.1"
 #define MyAppPublisher "LuminaChord Contributors"
 #define MyAppURL "https://github.com/Maizu28/LuminaChord"
 #define MyAppExeName "LuminaChord.exe"

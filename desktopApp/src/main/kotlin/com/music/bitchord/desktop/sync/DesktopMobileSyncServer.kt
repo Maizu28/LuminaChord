@@ -1157,7 +1157,7 @@ object DesktopMobileSyncServer {
         val dto = StatusResponseDto(
             status = "ok",
             app = "LuminaChord",
-            version = "1.10",
+            version = System.getProperty("bitchord.version") ?: "1.10.1",
             platform = "Windows",
             deviceName = "LuminaChord Desktop (Windows)",
             serverTime = System.currentTimeMillis(),

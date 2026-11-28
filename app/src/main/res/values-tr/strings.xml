@@ -1245,12 +1245,6 @@
     </plurals>
     <string name="party_queue_full">Sıra dolu (partide en fazla %d şarkı)</string>
 
-    <string name="paxsenix_api_key">PaxSenix API anahtarı</string>
-
-    <string name="paxsenix_api_key_configured">PaxSenix API anahtarı — yapılandırıldı</string>
-
-    <string name="paxsenix_api_key_missing">PaxSenix API anahtarı — isteğe bağlı, yapılandırılmadı</string>
-
 
 
 
@@ -1528,4 +1522,108 @@
     <string name="drive_backup_row_subtitle">Replay\'i tüm cihazlarınızda yedekleyin ve eşitleyin</string>
     <string name="drive_over_cellular">Mobil veriyle eşitle</string>
     <string name="drive_over_cellular_subtitle">Kapalıyken otomatik eşitlemeler Wi-Fi\'ı bekler</string>
+    <string name="automix_art_transition">Kapak geçişi</string>
+    <string name="automix_art_transition_subtitle">AutoMix sırasında parçalar arasında kapakları yumuşakça geçiştirir.</string>
+    <string name="automix_mini_art_transition">Mini oynatıcı kapak geçişi</string>
+    <string name="automix_mini_art_transition_subtitle">AutoMix sırasında mini oynatıcıda kapak geçişlerini gösterir.</string>
+    <string name="show_best_part">En İyi Kısım düğmesi</string>
+    <string name="show_best_part_subtitle">Kapak üzerinde, şarkının en çok tekrar dinlenen kısmına atlayan bir düğme</string>
+    <string name="replay_year_open">%1$s Replay’ini aç</string>
+    <string name="replay_year_building">Yılın hazırlanıyor…</string>
+    <string name="replay_year_opener_start">LuminaChord’da</string>
+    <string name="replay_year_opener_end">yılın</string>
+    <string name="replay_year_opener_detail">Neler dinlediğine bir bakalım.</string>
+    <string name="replay_year_minutes_start">Bu yıl şu kadar müzik dinledin:</string>
+    <plurals name="replay_year_minutes_word">
+        <item quantity="one">dakika</item>
+        <item quantity="other">dakika</item>
+    </plurals>
+    <string name="replay_year_minutes_days_start">Bu</string>
+    <string name="replay_year_minutes_days_value">%1$s gün</string>
+    <string name="replay_year_minutes_hours_value">%1$s saat</string>
+    <string name="replay_year_minutes_days_end">müzik demek.</string>
+    <string name="replay_year_busiest_start">En yoğun günün</string>
+    <string name="replay_year_busiest_minutes">Bir günde %1$s dakika müzik</string>
+    <string name="replay_year_busiest_song">Çoğunlukla %1$s</string>
+    <string name="replay_year_clock_start">En canlı olduğun saat</string>
+    <string name="replay_year_night_owl">Gece Kuşu</string>
+    <string name="replay_year_night_owl_detail">Dinlemelerinin büyük kısmı saat 22.00’den sonraydı.</string>
+    <string name="replay_year_early_bird">Erkenci</string>
+    <string name="replay_year_early_bird_detail">Günlerin saat 10.00’dan önce müzikle başladı.</string>
+    <string name="replay_year_golden_hour">Altın Saat</string>
+    <string name="replay_year_golden_hour_detail">Müzik akşamları ortaya çıktı.</string>
+    <string name="replay_year_daytime">Gündüz Gezgini</string>
+    <string name="replay_year_daytime_detail">Müziği gün boyu açık tuttun.</string>
+    <string name="replay_year_all_day">Günün Her Saati</string>
+    <string name="replay_year_all_day_detail">Sabah, öğle ya da gece, hep bir şey çalıyordu.</string>
+    <string name="replay_year_genres_start">Bu yılki sound’un</string>
+    <string name="replay_year_artist_start">Bu yılki en çok dinlediğin sanatçı…</string>
+    <string name="replay_year_minutes_together">Birlikte %1$s dakika</string>
+    <string name="replay_year_top_artists">En çok dinlediğin sanatçılar</string>
+    <string name="replay_year_song_start">Ve yılın şarkın…</string>
+    <plurals name="replay_year_played_times">
+        <item quantity="one">%1$s kez çalındı</item>
+        <item quantity="other">%1$s kez çalındı</item>
+    </plurals>
+    <string name="replay_year_top_songs">Diğer en çok dinlediğin şarkılar</string>
+    <string name="replay_year_albums">İçinde yaşadığın albümler</string>
+    <string name="replay_year_months">Ay ay yılın</string>
+    <string name="replay_year_discovery_start">Bu yıl keşfettiğin</string>
+    <plurals name="replay_year_songs_word">
+        <item quantity="one">şarkı</item>
+        <item quantity="other">şarkı</item>
+    </plurals>
+    <plurals name="replay_year_artists_word">
+        <item quantity="one">sanatçı</item>
+        <item quantity="other">sanatçı</item>
+    </plurals>
+    <plurals name="replay_year_albums_word">
+        <item quantity="one">albüm</item>
+        <item quantity="other">albüm</item>
+    </plurals>
+    <string name="replay_year_summary_title">%1$s yılın</string>
+    <string name="replay_year_summary_artists">En iyi sanatçılar</string>
+    <string name="replay_year_summary_songs">En iyi şarkılar</string>
+    <string name="replay_year_summary_minutes">Dinlenen dakika</string>
+    <string name="replay_year_mute">Hikâyenin sesini kapat</string>
+    <string name="replay_year_unmute">Hikâyenin sesini aç</string>
+    <string name="desktop_sync_section">LuminaChord for Desktop</string>
+    <string name="desktop_sync_page_title">LuminaChord for Desktop</string>
+    <string name="desktop_sync_status_connected">Connected</string>
+    <string name="desktop_sync_status_disconnected">Not connected</string>
+    <string name="desktop_sync_status_searching">Searching for desktop…</string>
+    <string name="desktop_sync_subtitle">Sync playlists, favorites, and history with your PC</string>
+    <string name="desktop_sync_connection_group">Desktop Connection</string>
+    <string name="desktop_sync_connect">Connect</string>
+    <string name="desktop_sync_disconnect">Disconnect</string>
+    <string name="desktop_sync_ip_label">Desktop IP Address</string>
+    <string name="desktop_sync_ip_hint">192.168.1.5</string>
+    <string name="desktop_sync_port_label">Port</string>
+    <string name="desktop_sync_port_hint">8080</string>
+    <string name="desktop_sync_pairing_code_label">Pairing Code</string>
+    <string name="desktop_sync_pairing_code_hint">6-digit code</string>
+    <string name="desktop_sync_auto_discover">Auto-discover on Wi-Fi</string>
+    <string name="desktop_sync_auto_discover_sub">Find LuminaChord running on your local network</string>
+    <string name="desktop_sync_sync_now">Sync Now</string>
+    <string name="desktop_sync_last_synced">Last synced: %1$s</string>
+    <string name="desktop_sync_never">Never</string>
+    <string name="desktop_sync_options_header">Sync Options</string>
+    <string name="desktop_sync_playlists">Sync Playlists</string>
+    <string name="desktop_sync_playlists_sub">Sync custom and offline playlists with desktop</string>
+    <string name="desktop_sync_favorites">Sync Favorites</string>
+    <string name="desktop_sync_favorites_sub">Synchronize liked tracks and bookmarked items</string>
+    <string name="desktop_sync_history">Sync Listening History</string>
+    <string name="desktop_sync_history_sub">Keep playback stats and history in sync across devices</string>
+    <string name="desktop_sync_now_playing">Share Now Playing state</string>
+    <string name="desktop_sync_now_playing_sub">See and control playback from both devices</string>
+    <string name="desktop_sync_success">Synchronization completed successfully</string>
+    <string name="desktop_sync_error">Could not reach desktop app at %1$s</string>
+    <string name="download_format">Download format</string>
+    <string name="download_format_dialog_subtitle">Lossless FLAC tracks remain FLAC when available; other tracks save in the selected format.</string>
+    <string name="download_format_mp3_detail">Universal compatibility across players &amp; devices</string>
+    <string name="download_format_webm_detail">Compact Opus audio in a WebM container</string>
+    <string name="download_folder">Download folder</string>
+    <string name="download_folder_all_subtitle">/storage/emulated/0/LuminaChord/Music (follows Local Music)</string>
+    <string name="download_folder_custom_subtitle">%1$s · Also used for downloads</string>
+    <string name="all_files_permission_required_save">Allow All Files Access or choose a Local Music folder to keep downloads outside app data.</string>
 </resources>

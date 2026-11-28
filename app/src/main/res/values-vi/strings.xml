@@ -1043,12 +1043,6 @@
 
     <string name="song_added_to_queue">Song added to queue</string>
 
-    <string name="paxsenix_api_key">PaxSenix API key</string>
-
-    <string name="paxsenix_api_key_configured">PaxSenix API key — configured</string>
-
-    <string name="paxsenix_api_key_missing">PaxSenix API key — optional, not configured</string>
-
 
 
 
@@ -1487,4 +1481,103 @@
     <string name="drive_backup_row_subtitle">Sao lưu và đồng bộ Replay trên mọi thiết bị</string>
     <string name="drive_over_cellular">Đồng bộ qua dữ liệu di động</string>
     <string name="drive_over_cellular_subtitle">Khi tắt, đồng bộ tự động sẽ chờ Wi-Fi</string>
+    <string name="automix_art_transition">Chuyển ảnh bìa</string>
+    <string name="automix_art_transition_subtitle">Chuyển mượt ảnh bìa giữa các bài khi dùng AutoMix.</string>
+    <string name="automix_mini_art_transition">Chuyển ảnh bìa trên trình phát mini</string>
+    <string name="automix_mini_art_transition_subtitle">Hiển thị hiệu ứng chuyển ảnh bìa trên trình phát mini khi dùng AutoMix.</string>
+    <string name="show_best_part">Nút Đoạn hay nhất</string>
+    <string name="show_best_part_subtitle">Nút trên ảnh bìa để nhảy tới đoạn được nghe lại nhiều nhất của bài hát</string>
+    <string name="replay_year_open">Mở Replay %1$s của bạn</string>
+    <string name="replay_year_building">Đang tổng hợp năm của bạn…</string>
+    <string name="replay_year_opener_start">Năm</string>
+    <string name="replay_year_opener_end">của bạn trên LuminaChord</string>
+    <string name="replay_year_opener_detail">Cùng nhìn lại những gì bạn đã nghe.</string>
+    <string name="replay_year_minutes_start">Năm nay bạn đã nghe nhạc trong</string>
+    <plurals name="replay_year_minutes_word">
+        <item quantity="other">phút</item>
+    </plurals>
+    <string name="replay_year_minutes_days_start">Tức là</string>
+    <string name="replay_year_minutes_days_value">%1$s ngày</string>
+    <string name="replay_year_minutes_hours_value">%1$s giờ</string>
+    <string name="replay_year_minutes_days_end">âm nhạc.</string>
+    <string name="replay_year_busiest_start">Ngày nghe nhiều nhất của bạn là</string>
+    <string name="replay_year_busiest_minutes">%1$s phút nghe nhạc trong một ngày</string>
+    <string name="replay_year_busiest_song">Chủ yếu là %1$s</string>
+    <string name="replay_year_clock_start">Bạn sôi nổi nhất vào khoảng</string>
+    <string name="replay_year_night_owl">Cú đêm</string>
+    <string name="replay_year_night_owl_detail">Phần lớn thời gian nghe của bạn là sau 22 giờ.</string>
+    <string name="replay_year_early_bird">Người dậy sớm</string>
+    <string name="replay_year_early_bird_detail">Ngày của bạn bắt đầu bằng âm nhạc trước 10 giờ sáng.</string>
+    <string name="replay_year_golden_hour">Giờ vàng</string>
+    <string name="replay_year_golden_hour_detail">Buổi tối là lúc âm nhạc vang lên.</string>
+    <string name="replay_year_daytime">Kẻ mơ mộng ban ngày</string>
+    <string name="replay_year_daytime_detail">Bạn để nhạc chạy suốt cả ngày.</string>
+    <string name="replay_year_all_day">Suốt ngày đêm</string>
+    <string name="replay_year_all_day_detail">Sáng, trưa hay tối, lúc nào cũng có nhạc.</string>
+    <string name="replay_year_genres_start">Âm thanh của bạn năm nay</string>
+    <string name="replay_year_artist_start">Nghệ sĩ hàng đầu của bạn năm nay là…</string>
+    <string name="replay_year_minutes_together">%1$s phút bên nhau</string>
+    <string name="replay_year_top_artists">Nghệ sĩ hàng đầu của bạn</string>
+    <string name="replay_year_song_start">Và bài hát của năm của bạn…</string>
+    <plurals name="replay_year_played_times">
+        <item quantity="other">Đã phát %1$s lần</item>
+    </plurals>
+    <string name="replay_year_top_songs">Các bài hát hàng đầu còn lại</string>
+    <string name="replay_year_albums">Những album bạn đắm chìm</string>
+    <string name="replay_year_months">Năm của bạn, từng tháng một</string>
+    <string name="replay_year_discovery_start">Năm nay bạn đã khám phá</string>
+    <plurals name="replay_year_songs_word">
+        <item quantity="other">bài hát</item>
+    </plurals>
+    <plurals name="replay_year_artists_word">
+        <item quantity="other">nghệ sĩ</item>
+    </plurals>
+    <plurals name="replay_year_albums_word">
+        <item quantity="other">album</item>
+    </plurals>
+    <string name="replay_year_summary_title">%1$s của bạn</string>
+    <string name="replay_year_summary_artists">Nghệ sĩ hàng đầu</string>
+    <string name="replay_year_summary_songs">Bài hát hàng đầu</string>
+    <string name="replay_year_summary_minutes">Số phút đã nghe</string>
+    <string name="replay_year_mute">Tắt tiếng câu chuyện</string>
+    <string name="replay_year_unmute">Bật tiếng câu chuyện</string>
+    <string name="desktop_sync_section">LuminaChord for Desktop</string>
+    <string name="desktop_sync_page_title">LuminaChord for Desktop</string>
+    <string name="desktop_sync_status_connected">Connected</string>
+    <string name="desktop_sync_status_disconnected">Not connected</string>
+    <string name="desktop_sync_status_searching">Searching for desktop…</string>
+    <string name="desktop_sync_subtitle">Sync playlists, favorites, and history with your PC</string>
+    <string name="desktop_sync_connection_group">Desktop Connection</string>
+    <string name="desktop_sync_connect">Connect</string>
+    <string name="desktop_sync_disconnect">Disconnect</string>
+    <string name="desktop_sync_ip_label">Desktop IP Address</string>
+    <string name="desktop_sync_ip_hint">192.168.1.5</string>
+    <string name="desktop_sync_port_label">Port</string>
+    <string name="desktop_sync_port_hint">8080</string>
+    <string name="desktop_sync_pairing_code_label">Pairing Code</string>
+    <string name="desktop_sync_pairing_code_hint">6-digit code</string>
+    <string name="desktop_sync_auto_discover">Auto-discover on Wi-Fi</string>
+    <string name="desktop_sync_auto_discover_sub">Find LuminaChord running on your local network</string>
+    <string name="desktop_sync_sync_now">Sync Now</string>
+    <string name="desktop_sync_last_synced">Last synced: %1$s</string>
+    <string name="desktop_sync_never">Never</string>
+    <string name="desktop_sync_options_header">Sync Options</string>
+    <string name="desktop_sync_playlists">Sync Playlists</string>
+    <string name="desktop_sync_playlists_sub">Sync custom and offline playlists with desktop</string>
+    <string name="desktop_sync_favorites">Sync Favorites</string>
+    <string name="desktop_sync_favorites_sub">Synchronize liked tracks and bookmarked items</string>
+    <string name="desktop_sync_history">Sync Listening History</string>
+    <string name="desktop_sync_history_sub">Keep playback stats and history in sync across devices</string>
+    <string name="desktop_sync_now_playing">Share Now Playing state</string>
+    <string name="desktop_sync_now_playing_sub">See and control playback from both devices</string>
+    <string name="desktop_sync_success">Synchronization completed successfully</string>
+    <string name="desktop_sync_error">Could not reach desktop app at %1$s</string>
+    <string name="download_format">Download format</string>
+    <string name="download_format_dialog_subtitle">Lossless FLAC tracks remain FLAC when available; other tracks save in the selected format.</string>
+    <string name="download_format_mp3_detail">Universal compatibility across players &amp; devices</string>
+    <string name="download_format_webm_detail">Compact Opus audio in a WebM container</string>
+    <string name="download_folder">Download folder</string>
+    <string name="download_folder_all_subtitle">/storage/emulated/0/LuminaChord/Music (follows Local Music)</string>
+    <string name="download_folder_custom_subtitle">%1$s · Also used for downloads</string>
+    <string name="all_files_permission_required_save">Allow All Files Access or choose a Local Music folder to keep downloads outside app data.</string>
 </resources>

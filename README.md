@@ -82,8 +82,15 @@ Beyond the core [BitChord](https://github.com/kushagrasinghx/BitChord) codebase,
 - **Animated album canvas** and dynamic artwork-extracted Material 3 palettes.
 - **Liquid Glass & frosted-glass UI** surfaces (using Haze backdrop sampling on Android and Compose Multiplatform on Desktop).
 - **Apple-like synced lyrics animation** with word/syllable-level timing, translation, and romanization.
-- **Multi-provider lyrics resolution**: `lrc.red`, `BiniLyrics`, `BetterLyrics`, `PaxSenix`, `LyricsPlus`, `SimpMusic`, `Unison`, `Megalobiz`, `KuGou`, `LRCLIB`, `Musixmatch`, and `Genius`.
+- **Multi-provider lyrics resolution**: [lrc.red](https://lrc.red), [BiniLyrics](https://github.com/binimum), [BetterLyrics](https://github.com/better-lyrics/better-lyrics), [LyricsPlus](https://github.com/ibratabian17/YouLyPlus), [SimpMusic](https://github.com/maxrave-dev/SimpMusic), [Unison](https://unison.boidu.dev), [Megalobiz](https://www.megalobiz.com), [KuGou](https://www.kugou.com), [LRCLIB](https://lrclib.net), and [Genius](https://genius.com).
 - **Stats for nerds**: live codec, bit depth, sample rate, cache source, and telemetry overlays.
+
+#### Controls & Tweaks
+- **Per-network audio quality** — separate quality ceilings for Wi-Fi and mobile data.
+- **Playback speed control** (0.5×–2.0×) and **skip silence**.
+- **Sleep timer** — fixed presets or "stop after this track".
+- **System equalizer** integration.
+- **Bit-perfect USB exclusive output** — sends lossless tracks to a USB DAC unchanged, at each track's own rate and bit depth. Thanks to [Mornye](https://github.com/mornyeapp/Mornye) for the reference.
 
     </td>
   </tr>
