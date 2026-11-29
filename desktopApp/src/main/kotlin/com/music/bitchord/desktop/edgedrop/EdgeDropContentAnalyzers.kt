@@ -119,6 +119,37 @@ object EdgeDropStickProbe {
         )
     }
 
+    /**
+     * Resolves the dwell duration before opening from hover: dragging files in stays responsive,
+     * while normal cursor hover honors the user's configured delay (minimum 40 ms anti-jitter floor).
+     */
+    fun effectiveHoverDelayMs(configuredDelayMs: Int, externalDrag: Boolean): Long =
+        if (externalDrag) {
+            minOf(configuredDelayMs.coerceAtLeast(40).toLong(), 140L)
+        } else {
+            configuredDelayMs.coerceIn(0, EDGE_DROP_MAX_HOVER_DELAY_MS).let {
+                if (it <= 0) 40L else it.toLong()
+            }
+        }
+
+    /**
+     * Starting a hover dwell requires passing the seam/speed intent gate ([SeamProbeVerdict.armedInEdge]);
+     * once dwelling has begun, staying within a small edge tolerance preserves the countdown cleanly
+     * against minor hand micro-movement without firing after the user pulls away.
+     */
+    fun shouldMaintainHoverDwell(
+        probe: SeamProbeVerdict,
+        hotZoneWidthPx: Int,
+        inHotZoneAxis: Boolean,
+        externalDrag: Boolean,
+        alreadyDwelling: Boolean,
+    ): Boolean {
+        if (!inHotZoneAxis) return false
+        if (externalDrag) return probe.distFromEdge in 0..48
+        if (!alreadyDwelling) return probe.armedInEdge
+        return probe.distFromEdge in 0..(hotZoneWidthPx + 4)
+    }
+
     fun resolvePreferredMonitor(
         displays: List<EdgeWorkArea>,
         savedX: Int?,

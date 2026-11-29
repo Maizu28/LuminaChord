@@ -1,6 +1,8 @@
 package com.music.bitchord.desktop.edgedrop
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -63,6 +65,7 @@ fun DesktopEdgeDropOverlayWindow(
     val items by store.items.collectAsState()
     val previewId by EdgeDropManager.previewItemId.collectAsState()
     val externalDrag by EdgeDropManager.externalDragActive.collectAsState()
+    val hoverDwell by EdgeDropManager.hoverDwellState.collectAsState()
     val captureHint by EdgeDropManager.clipboardWatcher.captureHintTick.collectAsState()
     val fullscreenSuppressed by EdgeDropManager.fullscreenSuppressed.collectAsState()
 
@@ -139,7 +142,7 @@ fun DesktopEdgeDropOverlayWindow(
         onCloseRequest = { EdgeDropManager.closeDrawerImmediate() },
         visible = !fullscreenSuppressed,
         state = winState,
-        title = "LuminaChord Edge-Drop",
+        title = "Lumina Drop",
         undecorated = true,
         transparent = true,
         resizable = false,
@@ -188,17 +191,34 @@ fun DesktopEdgeDropOverlayWindow(
             typography = desktopTypography(),
         ) {
             Box(Modifier.fillMaxSize()) {
-                // 1. Resting Pure-Black Edge Bar Pill + External Drag Swell + Liquid Copy Indicator Curve
+                // 1. Resting Pure-Black Edge Bar Pill + Hover Dwell Progress + External Drag Swell + Liquid Copy Indicator Curve
                 if (!isOpen && settings.showEdgeBarIndicator) {
                     val baseThick = settings.hotZoneWidthPx.dp
                     val barThickness by animateDpAsState(
                         targetValue = when {
                             externalDrag -> baseThick + 8.dp
+                            hoverDwell != null -> baseThick + 2.dp
                             else -> baseThick
                         },
                         animationSpec = spring(stiffness = 450f, dampingRatio = 0.8f),
                         label = "edgeBarThick",
                     )
+                    val dwellProgress = remember { Animatable(0f) }
+                    LaunchedEffect(hoverDwell) {
+                        val active = hoverDwell
+                        if (active == null) {
+                            dwellProgress.snapTo(0f)
+                        } else {
+                            dwellProgress.snapTo(0f)
+                            dwellProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = active.durationMs.toInt().coerceAtLeast(1),
+                                    easing = LinearEasing,
+                                ),
+                            )
+                        }
+                    }
                     val hotFrac = (settings.hotZoneHeight / settings.panelHeight).coerceIn(0.28f, 0.96f)
                     when (edge) {
                         StickEdge.LEFT -> {
@@ -210,7 +230,17 @@ fun DesktopEdgeDropOverlayWindow(
                                         .height((panelHdp * hotFrac * if (externalDrag) 1.08f else 1f).dp)
                                         .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp))
                                         .background(EdgeTheme.Black),
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (hoverDwell != null && dwellProgress.value > 0f) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(dwellProgress.value.coerceIn(0f, 1f))
+                                                .background(Color.White.copy(alpha = 0.88f)),
+                                        )
+                                    }
+                                }
                                 EdgeCopyLiquidTab(
                                     edge = StickEdge.LEFT,
                                     progress = copyProgress,
@@ -230,7 +260,17 @@ fun DesktopEdgeDropOverlayWindow(
                                         .height((panelHdp * hotFrac * if (externalDrag) 1.08f else 1f).dp)
                                         .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
                                         .background(EdgeTheme.Black),
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (hoverDwell != null && dwellProgress.value > 0f) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(dwellProgress.value.coerceIn(0f, 1f))
+                                                .background(Color.White.copy(alpha = 0.88f)),
+                                        )
+                                    }
+                                }
                                 EdgeCopyLiquidTab(
                                     edge = StickEdge.RIGHT,
                                     progress = copyProgress,
@@ -250,7 +290,17 @@ fun DesktopEdgeDropOverlayWindow(
                                         .width((topShelfW * settings.hotZoneHeight * if (externalDrag) 1.08f else 1f).dp.coerceIn(220.dp, topShelfW.dp))
                                         .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
                                         .background(EdgeTheme.Black),
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (hoverDwell != null && dwellProgress.value > 0f) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(dwellProgress.value.coerceIn(0f, 1f))
+                                                .background(Color.White.copy(alpha = 0.88f)),
+                                        )
+                                    }
+                                }
                                 EdgeCopyLiquidTab(
                                     edge = StickEdge.TOP,
                                     progress = copyProgress,

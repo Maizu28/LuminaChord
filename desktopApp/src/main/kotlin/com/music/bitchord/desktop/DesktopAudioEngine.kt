@@ -1,6 +1,7 @@
 package com.music.bitchord.desktop
 
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.durationMillis
 import com.music.bitchord.data.settings.AutomixPerformanceMode
 import com.music.bitchord.data.settings.MixBlend
 import com.music.bitchord.data.settings.SmartAnalysis
@@ -112,6 +113,8 @@ class DesktopPlaybackEngine(
     @Volatile private var playbackSpeed = 1f
     @Volatile private var volume = 1f
     @Volatile private var paused = true
+    @Volatile private var loadedOrLoading = false
+    @Volatile private var pendingLoadSeekMs: Long? = null
     // Volatile, every one of them: these are set from the UI thread when a setting changes and read
     // from the audio thread on the next block.
     @Volatile private var audioQuality = "HIGH"
@@ -212,6 +215,30 @@ class DesktopPlaybackEngine(
 
     // ---- the surface the application uses -------------------------------
 
+    /**
+     * Populates a dormant paused track on startup so the UI and Lumina Drop can display the
+     * last played song and timestamp immediately without hitting network decoders until resumed.
+     */
+    fun restorePaused(song: Song, positionMs: Long = 0L, durationMs: Long = 0L) {
+        if (loadedOrLoading || current != null || resolveJob?.isActive == true) return
+        paused = true
+        loadedOrLoading = false
+        pendingLoadSeekMs = null
+        val resolvedDuration = durationMs.takeIf { it > 0L } ?: song.durationMillis()
+        val normalizedPos = DesktopPlaybackResume.normalizePosition(positionMs, resolvedDuration)
+        _state.value = DesktopPlaybackState(
+            song = song,
+            isPlaying = false,
+            volume = volume,
+            isLoading = false,
+            positionMs = normalizedPos,
+            positionSampledAtNanos = 0L,
+            seeks = _state.value.seeks + 1,
+            awaitingAudio = false,
+            durationMs = resolvedDuration,
+        )
+    }
+
     fun load(song: Song, playWhenReady: Boolean = true, startAtMs: Long = 0L) {
         retryingSongId = null
         loadInternal(
@@ -242,37 +269,56 @@ class DesktopPlaybackEngine(
         nextResolveJob?.cancel()
         upgradeJob?.cancel()
         commands += Command.Flush
+        paused = !playWhenReady
+        loadedOrLoading = true
+        pendingLoadSeekMs = null
         searchingBetterFor = null
         incomingSearchingFor = null
-        _state.value = DesktopPlaybackState(song = song, volume = volume, isLoading = true)
+        val previous = _state.value
+        val sameSong = previous.song?.videoId == song.videoId
+        val keepDuration = if (sameSong) previous.durationMs.takeIf { it > 0L } ?: song.durationMillis() else song.durationMillis()
+        val normalizedStartMs = DesktopPlaybackResume.normalizePosition(startAtMs, keepDuration)
+        _state.value = DesktopPlaybackState(
+            song = song,
+            volume = volume,
+            isLoading = true,
+            positionMs = normalizedStartMs,
+            positionSampledAtNanos = 0L,
+            seeks = previous.seeks + (if (normalizedStartMs > 0L) 1 else 0),
+            awaitingAudio = true,
+            durationMs = keepDuration,
+        )
         resolveJob = scope.launch {
-            // Only when the file is really there: a download record can outlive the file it names,
-            // and handing the decoder a path that is not there fails as "could not open stream"
-            // with nothing to say why. A missing one falls through to the sources instead.
-            // The plain path, not a file:// URI. FFmpeg does not percent-decode what it is given,
-            // so a URI for "Justin Bieber - Peaches (feat. …).m4a" sent it looking for a file
-            // literally named "Justin%20Bieber%20-%20…" and it answered ENOENT for a file that was
-            // sitting right there.
             val localUrl = DesktopDownloadManager.savedFile(song)?.toAbsolutePath()?.toString()
             val resolved = localUrl?.let { Result.success(DesktopLiveResolution(DesktopStream(it))) }
                 ?: DesktopMusicSources.resolveLive(song, audioQuality, excludedSourceId)
             resolved.fold(
                 onSuccess = { live ->
-                    val opened = openTrack(song, live.stream, startAtMs)
+                    val effectiveStartMs = pendingLoadSeekMs ?: normalizedStartMs
+                    val opened = openTrack(song, live.stream, effectiveStartMs)
                     opened.fold(
                         onSuccess = { track ->
                             searchingBetterFor = song.videoId.takeIf { live.pendingSubstitute != null }
-                            commands += Command.Start(track, playWhenReady)
+                            commands += Command.Start(track, playWhenReady = !paused)
+                            pendingLoadSeekMs?.takeIf { it != effectiveStartMs }?.let { seekMs ->
+                                commands += Command.SeekTo(seekMs)
+                            }
+                            pendingLoadSeekMs = null
                             live.pendingSubstitute?.let { watchForUpgrade(song, it) }
                         },
-                        onFailure = { failure -> retryAfterFailure(song, playWhenReady, live.stream, failure) },
+                        onFailure = { failure -> retryAfterFailure(song, !paused, live.stream, failure, effectiveStartMs, keepDuration) },
                     )
                 },
                 onFailure = { failure ->
                     val reported = priorFailure ?: failure
+                    loadedOrLoading = false
+                    paused = true
                     _state.value = DesktopPlaybackState(
                         song = song,
                         volume = volume,
+                        positionMs = pendingLoadSeekMs ?: normalizedStartMs,
+                        durationMs = keepDuration,
+                        seeks = _state.value.seeks + 1,
                         error = reported.message ?: "Playback failed",
                     )
                 },
@@ -310,16 +356,28 @@ class DesktopPlaybackEngine(
     /**
      * A source that cannot actually be decoded is struck off and the track asked for again, once.
      */
-    private fun retryAfterFailure(song: Song, playWhenReady: Boolean, stream: DesktopStream, failure: Throwable) {
+    private fun retryAfterFailure(
+        song: Song,
+        playWhenReady: Boolean,
+        stream: DesktopStream,
+        failure: Throwable,
+        startAtMs: Long = 0L,
+        keepDuration: Long = 0L,
+    ) {
         if (retryingSongId != song.videoId) {
             retryingSongId = song.videoId
             DesktopTrackLog.log("could not decode '${song.title}' from ${DesktopMusicSources.sourceNameFor(stream)}: ${failure.message}")
             stream.sourceId?.let { refusedSources[song.videoId] = it }
-            loadInternal(song, playWhenReady, excludedSourceId = stream.sourceId, priorFailure = failure)
+            loadInternal(song, playWhenReady, excludedSourceId = stream.sourceId, startAtMs = startAtMs, priorFailure = failure)
         } else {
+            loadedOrLoading = false
+            paused = true
             _state.value = DesktopPlaybackState(
                 song = song,
                 volume = volume,
+                positionMs = pendingLoadSeekMs ?: startAtMs,
+                durationMs = keepDuration.takeIf { it > 0L } ?: song.durationMillis(),
+                seeks = _state.value.seeks + 1,
                 error = "Could not play this track: ${failure.message}",
             )
         }
@@ -441,6 +499,13 @@ class DesktopPlaybackEngine(
     }
 
     fun play() {
+        val snapshot = _state.value
+        val pendingSong = snapshot.song
+        if (pendingSong != null && (!loadedOrLoading || (current == null && resolveJob?.isActive != true && !snapshot.isLoading))) {
+            val resumeAt = DesktopPlaybackResume.normalizePosition(snapshot.positionMs, snapshot.durationMs)
+            load(pendingSong, playWhenReady = true, startAtMs = resumeAt)
+            return
+        }
         paused = false
         _state.update { it.copy(isPlaying = true) }
     }
@@ -451,12 +516,31 @@ class DesktopPlaybackEngine(
     }
 
     fun seekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        val snapshot = _state.value
+        if (current == null && snapshot.song != null) {
+            val dur = snapshot.durationMs
+            val bounded = if (dur > 0L) clamped.coerceAtMost(dur) else clamped
+            if (snapshot.isLoading || resolveJob?.isActive == true) {
+                pendingLoadSeekMs = bounded
+            }
+            _state.update {
+                it.copy(
+                    positionMs = bounded,
+                    positionSampledAtNanos = System.nanoTime(),
+                    seeks = it.seeks + 1,
+                )
+            }
+            if (!loadedOrLoading || resolveJob?.isActive != true) {
+                return
+            }
+        }
         // TEMP seek diagnostics: who asked, so a seek undone by a second one shows up.
         DesktopTrackLog.log(
-            "seek requested: ${positionMs}ms (at ${_state.value.positionMs}ms) from " +
+            "seek requested: ${clamped}ms (at ${snapshot.positionMs}ms) from " +
                 Throwable().stackTrace.drop(1).take(6).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" },
         )
-        commands += Command.SeekTo(positionMs.coerceAtLeast(0))
+        commands += Command.SeekTo(clamped)
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -1114,6 +1198,8 @@ class DesktopPlaybackEngine(
         track.finished = true
         sink.drain()
         current = null
+        paused = true
+        loadedOrLoading = false
         track.decoder.close()
         _state.update {
             it.copy(isPlaying = false, positionMs = it.durationMs, positionSampledAtNanos = System.nanoTime())

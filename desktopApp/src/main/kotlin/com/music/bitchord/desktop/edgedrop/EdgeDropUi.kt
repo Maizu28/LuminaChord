@@ -44,11 +44,11 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Palette
@@ -95,6 +95,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.desktop.DesktopExternalLinks
@@ -141,28 +142,10 @@ internal fun EdgeDropBladeContent(
     val musicSnapshot by EdgeDropMusicBridge.snapshot.collectAsState()
 
     val filtered = remember(items, filter, query) {
-        val q = query.trim().lowercase()
-        items.filter { itMatch ->
-            val kindOk = when (filter) {
-                EdgeFilterType.ALL -> true
-                EdgeFilterType.TEXT -> itMatch.kind == EdgeItemKind.TEXT && !itMatch.isUrl && !itMatch.isColor
-                EdgeFilterType.LINKS -> itMatch.kind == EdgeItemKind.TEXT && itMatch.isUrl
-                EdgeFilterType.IMAGES -> itMatch.kind == EdgeItemKind.IMAGE || itMatch.kind == EdgeItemKind.IMAGE_COLLECTION
-                EdgeFilterType.FILES -> itMatch.kind == EdgeItemKind.FILES
-                EdgeFilterType.COLORS -> itMatch.kind == EdgeItemKind.TEXT && itMatch.isColor
-            }
-            if (!kindOk) return@filter false
-            if (q.isEmpty()) return@filter true
-            itMatch.text.lowercase().contains(q) ||
-                itMatch.note.orEmpty().lowercase().contains(q) ||
-                itMatch.linkTitle.orEmpty().lowercase().contains(q) ||
-                itMatch.linkService.orEmpty().lowercase().contains(q) ||
-                itMatch.files.any { f -> f.name.lowercase().contains(q) || f.path.lowercase().contains(q) }
-        }
+        filterEdgeClipboardItems(items = items, filter = filter, query = query)
     }
-    val pinned = remember(filtered) { filtered.filter { it.pinned } }
-    val recent = remember(filtered) { filtered.filter { !it.pinned } }
-    val clearable = remember(recent) { recent.filter { !it.isKept } }
+    val hasPinned = remember(items) { items.any { it.pinned } }
+    val clearable = remember(filtered) { filtered.filter { !it.isKept } }
 
     var clearMenuOpen by remember { mutableStateOf(false) }
 
@@ -173,9 +156,15 @@ internal fun EdgeDropBladeContent(
         StickEdge.TOP -> RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
     }
 
-    val filterSlots = remember {
+    val filterSlots = remember(hasPinned) {
         listOf(
-            SegmentedSlot(EdgeFilterType.ALL, "Semua", Icons.Rounded.Schedule),
+            SegmentedSlot(EdgeFilterType.ALL, "Terbaru", Icons.Rounded.Schedule),
+            SegmentedSlot(
+                value = EdgeFilterType.PINNED,
+                label = "Di-pin",
+                icon = Icons.Rounded.PushPin,
+                badgeColor = if (hasPinned) EdgeTheme.ActOn else null,
+            ),
             SegmentedSlot(EdgeFilterType.TEXT, "Teks", Icons.Rounded.TextFields),
             SegmentedSlot(EdgeFilterType.LINKS, "Link", Icons.Rounded.Link),
             SegmentedSlot(EdgeFilterType.IMAGES, "Gambar", Icons.Rounded.Image),
@@ -196,8 +185,8 @@ internal fun EdgeDropBladeContent(
                     .fillMaxWidth()
                     .height(if (isHorizontal) 40.dp else 48.dp)
                     .padding(
-                        start = 14.dp,
-                        end = if (isHorizontal) 14.dp else 10.dp,
+                        start = if (isHorizontal) 14.dp else 10.dp,
+                        end = if (isHorizontal) 14.dp else 8.dp,
                         top = if (isHorizontal) 2.dp else 10.dp,
                         bottom = if (isHorizontal) 2.dp else 4.dp,
                     ),
@@ -250,7 +239,7 @@ internal fun EdgeDropBladeContent(
                         // Left: Filter SegmentedControl + Emoji circle + Musik & Lirik circle
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isHorizontal) 5.dp else 4.dp),
                         ) {
                             EdgeSegmentedControl(
                                 items = filterSlots,
@@ -260,7 +249,7 @@ internal fun EdgeDropBladeContent(
                                     EdgeDropManager.filterType.value = picked
                                     EdgeDropManager.activeCardMenuId.value = null
                                 },
-                                slotWidth = 23.dp,
+                                slotWidth = if (isHorizontal) 23.dp else 20.dp,
                                 height = 28.dp,
                             )
                             EdgeHeaderCircleToggle(
@@ -271,7 +260,7 @@ internal fun EdgeDropBladeContent(
                                     EdgeDropManager.activeTab.value =
                                         if (activeTab == EdgeDrawerTab.EMOJI) EdgeDrawerTab.CLIPBOARD else EdgeDrawerTab.EMOJI
                                 },
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(if (isHorizontal) 28.dp else 26.dp),
                             )
                             EdgeHeaderCircleToggle(
                                 icon = Icons.Rounded.MusicNote,
@@ -282,13 +271,16 @@ internal fun EdgeDropBladeContent(
                                     EdgeDropManager.activeTab.value =
                                         if (activeTab == EdgeDrawerTab.MUSIC) EdgeDrawerTab.CLIPBOARD else EdgeDrawerTab.MUSIC
                                 },
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(if (isHorizontal) 28.dp else 26.dp),
                             )
                         }
                     }
 
-                    // Right controls: in horizontal dock shows count + Clear; always shows Pin-open + Settings Gear (swaps to X when in settings)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Right controls: in horizontal dock shows count + Clear; always shows Lock-open + Settings Gear (swaps to X when in settings)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (isHorizontal) 4.dp else 2.dp),
+                    ) {
                         if (isHorizontal && !inBladeSettings && activeTab == EdgeDrawerTab.CLIPBOARD) {
                             Box(
                                 Modifier
@@ -306,18 +298,21 @@ internal fun EdgeDropBladeContent(
                                 onClick = { clearMenuOpen = !clearMenuOpen },
                             )
                         }
+                        val rightBtnSize = if (isHorizontal) 28.dp else 26.dp
                         if (!inBladeSettings) {
                             HeaderIconBtn(
-                                icon = Icons.Rounded.Lock,
+                                icon = if (pinnedOpen) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                 desc = if (pinnedOpen) "Lepas kunci panel" else "Kunci panel tetap terbuka",
                                 tint = if (pinnedOpen) Color.White else EdgeTheme.TextSecondary,
+                                size = rightBtnSize,
                                 onClick = { EdgeDropManager.togglePinnedOpen() },
                             )
                         }
                         HeaderIconBtn(
                             icon = if (inBladeSettings) Icons.Rounded.Close else Icons.Rounded.Settings,
-                            desc = if (inBladeSettings) "Tutup Pengaturan" else "Pengaturan Edge-Drop",
+                            desc = if (inBladeSettings) "Tutup Pengaturan" else "Pengaturan Lumina Drop",
                             tint = Color.White,
+                            size = rightBtnSize,
                             onClick = {
                                 if (inBladeSettings) {
                                     EdgeDropManager.inBladeSettings.value = false
@@ -364,9 +359,7 @@ internal fun EdgeDropBladeContent(
                             EdgeClipboardList(
                                 isHorizontal = isHorizontal,
                                 compact = settings.compactMode,
-                                pinned = pinned,
-                                recent = recent,
-                                total = filtered.size,
+                                items = filtered,
                                 hasQuery = query.isNotBlank(),
                                 filter = filter,
                                 previewId = previewId,
@@ -415,7 +408,7 @@ internal fun EdgeDropBladeContent(
                 EdgeClearMenuPopup(
                     visible = clearMenuOpen,
                     isHorizontal = isHorizontal,
-                    recent = recent,
+                    recent = clearable,
                     clearable = clearable,
                     onDismiss = { clearMenuOpen = false },
                 )
@@ -506,12 +499,13 @@ private fun HeaderIconBtn(
     icon: ImageVector,
     desc: String,
     tint: Color,
+    size: Dp = 28.dp,
     onClick: () -> Unit,
 ) {
     var hovered by remember { mutableStateOf(false) }
     Box(
         Modifier
-            .size(28.dp)
+            .size(size)
             .clip(CircleShape)
             .background(if (hovered) EdgeTheme.CardBg else Color.Transparent)
             .onPointerEvent(PointerEventType.Enter) { hovered = true }
@@ -773,13 +767,37 @@ private fun EdgeDropZoneOverlay(
     }
 }
 
+internal fun filterEdgeClipboardItems(
+    items: List<EdgeDropItem>,
+    filter: EdgeFilterType,
+    query: String,
+): List<EdgeDropItem> {
+    val q = query.trim().lowercase()
+    return items.filter { itMatch ->
+        val kindOk = when (filter) {
+            EdgeFilterType.ALL -> !itMatch.pinned
+            EdgeFilterType.PINNED -> itMatch.pinned
+            EdgeFilterType.TEXT -> itMatch.kind == EdgeItemKind.TEXT && !itMatch.isUrl && !itMatch.isColor
+            EdgeFilterType.LINKS -> itMatch.kind == EdgeItemKind.TEXT && itMatch.isUrl
+            EdgeFilterType.IMAGES -> itMatch.kind == EdgeItemKind.IMAGE || itMatch.kind == EdgeItemKind.IMAGE_COLLECTION
+            EdgeFilterType.FILES -> itMatch.kind == EdgeItemKind.FILES
+            EdgeFilterType.COLORS -> itMatch.kind == EdgeItemKind.TEXT && itMatch.isColor
+        }
+        if (!kindOk) return@filter false
+        if (q.isEmpty()) return@filter true
+        itMatch.text.lowercase().contains(q) ||
+            itMatch.note.orEmpty().lowercase().contains(q) ||
+            itMatch.linkTitle.orEmpty().lowercase().contains(q) ||
+            itMatch.linkService.orEmpty().lowercase().contains(q) ||
+            itMatch.files.any { f -> f.name.lowercase().contains(q) || f.path.lowercase().contains(q) }
+    }
+}
+
 @Composable
 private fun EdgeClipboardList(
     isHorizontal: Boolean,
     compact: Boolean,
-    pinned: List<EdgeDropItem>,
-    recent: List<EdgeDropItem>,
-    total: Int,
+    items: List<EdgeDropItem>,
     hasQuery: Boolean,
     filter: EdgeFilterType,
     previewId: String?,
@@ -788,22 +806,22 @@ private fun EdgeClipboardList(
     autoPaste: Boolean,
     onDragOutItem: (DragSubRequest) -> Unit,
 ) {
-    val pinnedCollapsed by EdgeDropManager.pinnedSectionCollapsed.collectAsState()
     val vListState = rememberLazyListState()
     val hListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    if (total == 0) {
+    if (items.isEmpty()) {
         val (title, hint) = remember(hasQuery, filter) {
             if (hasQuery) {
                 "Tidak ditemukan" to "Coba kata kunci atau filter lain"
             } else {
                 when (filter) {
-                    EdgeFilterType.ALL -> "Rak masih kosong" to "Salin teks, gambar, atau seret file ke sini (Ctrl+C)"
+                    EdgeFilterType.ALL -> "Recent masih kosong" to "Salin teks, gambar, atau seret file ke sini (Ctrl+C)"
+                    EdgeFilterType.PINNED -> "Belum ada item yang di-pin" to "Klik ikon pin pada kartu untuk menyimpannya di sini"
                     EdgeFilterType.TEXT -> "Belum ada teks" to "Potongan teks atau kode yang disalin akan muncul di sini"
                     EdgeFilterType.LINKS -> "Belum ada tautan" to "Salin URL untuk membuat kartu link otomatis"
                     EdgeFilterType.IMAGES -> "Belum ada gambar" to "Screenshot atau gambar yang disalin tersimpan di sini"
-                    EdgeFilterType.FILES -> "Belum ada file" to "Salin atau seret file/folder ke Edge-Drop"
+                    EdgeFilterType.FILES -> "Belum ada file" to "Salin atau seret file/folder ke Lumina Drop"
                     EdgeFilterType.COLORS -> "Belum ada warna" to "Salin #HEX, rgb(), atau hsl() untuk preview swatch"
                 }
             }
@@ -826,38 +844,7 @@ private fun EdgeClipboardList(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (pinned.isNotEmpty()) {
-                    if (!pinnedCollapsed) {
-                        items(pinned, key = { "pin:${it.id}" }) { item ->
-                            EdgeDropItemCard(
-                                item = item,
-                                isHorizontal = true,
-                                compact = compact,
-                                isPreviewing = previewId == item.id,
-                                expanded = expandedStackId == item.id,
-                                mergingSourceId = mergingSourceId,
-                                autoPaste = autoPaste,
-                                onDragOut = onDragOutItem,
-                            )
-                        }
-                    }
-                    item(key = "pinned_pill_h") {
-                        Column(
-                            Modifier
-                                .width(26.dp)
-                                .clip(CircleShape)
-                                .background(EdgeTheme.CardBg)
-                                .clickable { EdgeDropManager.pinnedSectionCollapsed.value = !pinnedCollapsed }
-                                .padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(Icons.Rounded.PushPin, "Pin", tint = Color.White, modifier = Modifier.size(11.dp))
-                            Text("${pinned.size}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                items(recent, key = { it.id }) { item ->
+                items(items, key = { it.id }) { item ->
                     EdgeDropItemCard(
                         item = item,
                         isHorizontal = true,
@@ -877,56 +864,7 @@ private fun EdgeClipboardList(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
             ) {
-                if (pinned.isNotEmpty()) {
-                    item(key = "pinned_pill") {
-                        Row(
-                            Modifier
-                                .height(24.dp)
-                                .clip(CircleShape)
-                                .background(EdgeTheme.CardBg)
-                                .clickable { EdgeDropManager.pinnedSectionCollapsed.value = !pinnedCollapsed }
-                                .padding(start = 8.dp, end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(Icons.Rounded.PushPin, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(11.dp))
-                            Text("${pinned.size}", color = Color.White.copy(alpha = 0.92f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(
-                                if (pinnedCollapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                                null,
-                                tint = Color.White.copy(alpha = 0.60f),
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                    }
-                    if (!pinnedCollapsed) {
-                        items(pinned, key = { "pin:${it.id}" }) { item ->
-                            EdgeDropItemCard(
-                                item = item,
-                                isHorizontal = false,
-                                compact = compact,
-                                isPreviewing = previewId == item.id,
-                                expanded = expandedStackId == item.id,
-                                mergingSourceId = mergingSourceId,
-                                autoPaste = autoPaste,
-                                onDragOut = onDragOutItem,
-                            )
-                        }
-                    }
-                    if (recent.isNotEmpty()) {
-                        item(key = "hdr_recent") {
-                            Text(
-                                "TERBARU",
-                                color = Color(0xFFA1A1AA),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.6.sp,
-                                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
-                            )
-                        }
-                    }
-                }
-                items(recent, key = { it.id }) { item ->
+                items(items, key = { it.id }) { item ->
                     EdgeDropItemCard(
                         item = item,
                         isHorizontal = false,

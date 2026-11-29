@@ -47,7 +47,7 @@ object EdgeDropManager {
     val inBladeSettingsTab = MutableStateFlow(0)
     val activeCardMenuId = MutableStateFlow<String?>(null)
     val expandedStackId = MutableStateFlow<String?>(null)
-    val pinnedSectionCollapsed = MutableStateFlow(true)
+    val hoverDwellState = MutableStateFlow<HoverDwellState?>(null)
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "LuminaChord-EdgeDrop-Hover").apply { isDaemon = true }
@@ -116,6 +116,12 @@ object EdgeDropManager {
         if (updated.stickPosition != prev.stickPosition) {
             seamState = SeamTrackerState()
         }
+        if (updated.hoverOpenDelayMs != prev.hoverOpenDelayMs ||
+            updated.hoverActivation != prev.hoverActivation ||
+            updated.stickPosition != prev.stickPosition
+        ) {
+            cancelDwell()
+        }
         if (updated.enabled && !started) {
             startServices()
         } else if (!updated.enabled && started) {
@@ -142,13 +148,13 @@ object EdgeDropManager {
                 if (stacks > 1) {
                     showToast("Dibagi ke $stacks stack file (maks $EDGE_DROP_MAX_STACK per stack)")
                 } else {
-                    showToast("${paths.size} file ditambahkan ke Edge-Drop")
+                    showToast("${paths.size} file ditambahkan ke Lumina Drop")
                 }
             },
             onTextDropped = { text ->
                 dragOverDrawer.value = false
                 store.addText(text)
-                showToast("Teks / tautan ditambahkan ke Edge-Drop")
+                showToast("Teks / tautan ditambahkan ke Lumina Drop")
             },
         )
         syncWindowInteractivity()
@@ -191,8 +197,7 @@ object EdgeDropManager {
         pollTask = null
         fullscreenTask?.cancel(false)
         fullscreenTask = null
-        dwellTask?.cancel(false)
-        dwellTask = null
+        cancelDwell()
         graceTask?.cancel(false)
         graceTask = null
         EdgeDropWin32.stopGlobalHotkey()
@@ -247,6 +252,7 @@ object EdgeDropManager {
     }
 
     fun openDrawer() {
+        cancelDwell()
         cancelGraceClose()
         if (!isOpen.value) {
             EdgeDropWin32.captureExternalForeground(overlayWindow)
@@ -256,8 +262,7 @@ object EdgeDropManager {
     }
 
     fun closeDrawerImmediate() {
-        dwellTask?.cancel(false)
-        dwellTask = null
+        cancelDwell()
         cancelGraceClose()
         releaseAllKeyboard()
         previewItemId.value = null
@@ -461,23 +466,41 @@ object EdgeDropManager {
 
         val inHotZoneAxis = isInHotZoneAxis(probe.clientX, probe.clientY, wa, cfg)
         if (!isOpen.value && cfg.hoverActivation) {
-            val triggerNow = (probe.armedInEdge && inHotZoneAxis) || (extDrag && probe.distFromEdge <= 48 && inHotZoneAxis)
+            val triggerNow = EdgeDropStickProbe.shouldMaintainHoverDwell(
+                probe = probe,
+                hotZoneWidthPx = cfg.hotZoneWidthPx,
+                inHotZoneAxis = inHotZoneAxis,
+                externalDrag = extDrag,
+                alreadyDwelling = dwellTask != null,
+            )
             if (triggerNow) {
                 if (dwellTask == null) {
-                    val delay = (40 + cfg.hoverOpenDelayMs).toLong()
+                    val delay = EdgeDropStickProbe.effectiveHoverDelayMs(cfg.hoverOpenDelayMs, extDrag)
+                    hoverDwellState.value = if (delay >= 150L) HoverDwellState(now, delay) else null
                     dwellTask = scheduler.schedule({
                         dwellTask = null
+                        hoverDwellState.value = null
                         if (started && !isOpen.value && !fullscreenSuppressed.value) {
                             openDrawer()
                         }
                     }, delay, TimeUnit.MILLISECONDS)
                 }
             } else {
-                dwellTask?.cancel(false)
-                dwellTask = null
+                cancelDwell()
             }
-        } else if (isOpen.value) {
-            checkHysteresisClose(probe.clientX, probe.clientY, wa, cfg, extDrag)
+        } else {
+            cancelDwell()
+            if (isOpen.value) {
+                checkHysteresisClose(probe.clientX, probe.clientY, wa, cfg, extDrag)
+            }
+        }
+    }
+
+    private fun cancelDwell() {
+        dwellTask?.cancel(false)
+        dwellTask = null
+        if (hoverDwellState.value != null) {
+            hoverDwellState.value = null
         }
     }
 
@@ -508,7 +531,11 @@ object EdgeDropManager {
             cancelGraceClose()
             return
         }
-        val baseWideDp = if (previewItemId.value != null) 722 else 270
+        val baseWideDp = if (previewItemId.value != null) {
+            (EDGE_BLADE_WIDTH + EDGE_FLYOUT_GAP + EDGE_FLYOUT_WIDTH).value.toInt()
+        } else {
+            EDGE_BLADE_WIDTH.value.toInt()
+        }
         val panelWidePx = (baseWideDp * wa.scaleX).toInt()
         val keepOpenPx = panelWidePx - (15 * wa.scaleX).toInt()
         val startClosePx = panelWidePx + (24 * wa.scaleX).toInt()

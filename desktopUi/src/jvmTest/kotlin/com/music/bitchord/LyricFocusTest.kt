@@ -65,29 +65,37 @@ class LyricFocusTest {
             containToBounds = true,
             isSynced = true,
         )
-        val compactMax = computeLyricViewportMetrics(
+        val compactLarge = computeLyricViewportMetrics(
             maxWidthDp = 440f,
             maxHeightDp = 128f,
             userScale = 1.8f,
             containToBounds = true,
             isSynced = true,
         )
+        val compactMax = computeLyricViewportMetrics(
+            maxWidthDp = 440f,
+            maxHeightDp = 128f,
+            userScale = 2.0f,
+            containToBounds = true,
+            isSynced = true,
+        )
 
         assertTrue(compactSmall.syncedFontSp < compactDefault.syncedFontSp)
-        assertTrue(compactMax.syncedFontSp > compactDefault.syncedFontSp)
-        // Even at 180% user scale on a compact 128dp tall dock, font size stays safely bounded so wrapped lines fit cleanly
-        assertTrue(compactMax.syncedFontSp <= 28f)
-        // At 180% with larger text in compact dock, top anchor tightens to leave vertical room for wrapped lines
+        assertTrue(compactLarge.syncedFontSp > compactDefault.syncedFontSp)
+        assertTrue(compactMax.syncedFontSp >= compactLarge.syncedFontSp)
+        // Even at 200% user scale on a compact 128dp tall dock, font size stays safely bounded so wrapped lines fit cleanly
+        assertTrue(compactMax.syncedFontSp <= 33f)
+        // At 200% with larger text in compact dock, top anchor tightens to leave vertical room for wrapped lines
         assertTrue(compactMax.anchor <= compactDefault.anchor)
 
         val sideMax = computeLyricViewportMetrics(
             maxWidthDp = 226f,
             maxHeightDp = 320f,
-            userScale = 1.8f,
+            userScale = 2.0f,
             containToBounds = true,
             isSynced = true,
         )
-        assertTrue(sideMax.syncedFontSp <= 31f)
+        assertTrue(sideMax.syncedFontSp <= 33f)
         assertTrue(sideMax.duetLane.value <= 22.6f)
     }
 

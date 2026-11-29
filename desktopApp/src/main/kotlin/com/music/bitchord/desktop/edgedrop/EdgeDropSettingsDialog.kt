@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.desktop.DesktopSettingsPageFrame
 import com.music.bitchord.desktop.DesktopShortcutSettings
+import com.music.bitchord.desktop.DesktopThinSlider
 import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.math.roundToInt
 
@@ -152,8 +153,8 @@ internal fun EdgeDropInBladeSettings(
                             BladeToggleItem("Auto-Paste Klik", "Tempel otomatis Ctrl+V", settings.autoPasteOnClick) { v ->
                                 EdgeDropManager.updateSettings { it.copy(autoPasteOnClick = v) }
                             }
-                            BladeToggleItem("Hover Tepi Layar", "Buka otomatis di tepi", settings.hoverActivation) { v ->
-                                EdgeDropManager.updateSettings { it.copy(hoverActivation = v) }
+                            BladeToggleItem("Pindah ke Atas", "Naikkan item ter-paste", settings.movePastedToTop) { v ->
+                                EdgeDropManager.updateSettings { it.copy(movePastedToTop = v) }
                             }
                         }
                     }
@@ -162,15 +163,17 @@ internal fun EdgeDropInBladeSettings(
                             BladeToggleItem("Mode Inkognito", "Jeda rekam clipboard", settings.incognito) { v ->
                                 EdgeDropManager.updateSettings { it.copy(incognito = v) }
                             }
-                            BladeToggleItem("Pindah ke Atas", "Naikkan item ter-paste", settings.movePastedToTop) { v ->
-                                EdgeDropManager.updateSettings { it.copy(movePastedToTop = v) }
-                            }
                         }
                     }
                 } else if (tab == 1) {
                     item {
-                        BladeSettingCard(Modifier.width(260.dp)) {
+                        BladeSettingCard(Modifier.width(240.dp)) {
                             PlacementPillsCard(settings)
+                        }
+                    }
+                    item {
+                        BladeSettingCard(Modifier.width(320.dp)) {
+                            HoverOpenDelaySettingBlock(settings = settings, compact = true)
                         }
                     }
                 } else {
@@ -248,24 +251,7 @@ internal fun EdgeDropInBladeSettings(
                         }
                         item {
                             BladeSettingCard {
-                                BladeToggleItem("Buka otomatis saat hover", "Geser kursor ke tepi untuk membuka", settings.hoverActivation) { v ->
-                                    EdgeDropManager.updateSettings { it.copy(hoverActivation = v) }
-                                }
-                                HorizontalDivider(color = EdgeTheme.Divider)
-                                Text("Jeda Hover: ${settings.hoverOpenDelayMs} ms", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                Slider(
-                                    value = settings.hoverOpenDelayMs.toFloat(),
-                                    onValueChange = { v ->
-                                        val snapped = ((v / 50f).roundToInt() * 50).coerceIn(0, 1000)
-                                        EdgeDropManager.updateSettings { it.copy(hoverOpenDelayMs = snapped) }
-                                    },
-                                    valueRange = 0f..1000f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = Color.White,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-                                    ),
-                                )
+                                HoverOpenDelaySettingBlock(settings = settings, compact = true)
                             }
                         }
                         item {
@@ -428,24 +414,148 @@ private fun BladeChoicePill(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = modifier
             .height(30.dp)
             .clip(CircleShape)
-            .background(if (selected) EdgeTheme.ActOn else Color.White.copy(alpha = 0.06f))
-            .clickable(onClick = onClick),
+            .background(
+                if (selected) {
+                    if (enabled) EdgeTheme.ActOn else Color.White.copy(alpha = 0.28f)
+                } else {
+                    Color.White.copy(alpha = if (enabled) 0.06f else 0.03f)
+                },
+            )
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) EdgeTheme.ActOnInk else Color.White.copy(alpha = 0.78f),
+            color = if (selected) {
+                EdgeTheme.ActOnInk.copy(alpha = if (enabled) 1f else 0.65f)
+            } else {
+                Color.White.copy(alpha = if (enabled) 0.78f else 0.35f)
+            },
             fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun HoverOpenDelaySettingBlock(
+    settings: EdgeDropSettings,
+    compact: Boolean,
+) {
+    val active = settings.hoverActivation
+    val presets = if (compact) {
+        listOf(
+            0 to "0ms",
+            300 to "0.3s",
+            500 to "0.5s",
+            1000 to "1s",
+            2000 to "2s",
+        )
+    } else {
+        listOf(
+            0 to "0 ms (Instan)",
+            300 to "0.3 detik",
+            500 to "0.5 detik",
+            1000 to "1.0 detik",
+            1500 to "1.5 detik",
+            2000 to "2.0 detik",
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Durasi Tahan Hover: ${formatHoverDelayLabel(settings.hoverOpenDelayMs)}",
+            color = if (active) Color.White else EdgeTheme.TextTertiary,
+            fontSize = if (compact) 12.sp else 13.sp,
+            fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Medium,
+        )
+        if (!compact) {
+            Text(
+                "Atur berapa lama kursor harus ditahan di tepi layar agar Lumina Drop muncul (mengurangi terbuka tidak sengaja saat bekerja)",
+                color = EdgeTheme.TextTertiary,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+            )
+        } else if (!active) {
+            Text(
+                "Buka otomatis saat hover sedang dimatikan di Settings LuminaChord",
+                color = EdgeTheme.TextTertiary,
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
+            presets.forEach { (ms, lbl) ->
+                BladeChoicePill(
+                    label = lbl,
+                    selected = settings.hoverOpenDelayMs == ms,
+                    modifier = Modifier.weight(1f),
+                    enabled = active,
+                    onClick = {
+                        EdgeDropManager.updateSettings {
+                            it.copy(hoverOpenDelayMs = ms, hoverDelayConfigured = true)
+                        }
+                    },
+                )
+            }
+        }
+        if (compact) {
+            val fraction = (settings.hoverOpenDelayMs.toFloat() / EDGE_DROP_MAX_HOVER_DELAY_MS.toFloat()).coerceIn(0f, 1f)
+            DesktopThinSlider(
+                value = fraction,
+                onValueChange = { frac ->
+                    if (!active) return@DesktopThinSlider
+                    val snapped = ((frac * EDGE_DROP_MAX_HOVER_DELAY_MS / 50f).roundToInt() * 50)
+                        .coerceIn(0, EDGE_DROP_MAX_HOVER_DELAY_MS)
+                    EdgeDropManager.updateSettings {
+                        it.copy(hoverOpenDelayMs = snapped, hoverDelayConfigured = true)
+                    }
+                },
+                idleHeight = 6.dp,
+                activeHeight = 9.dp,
+                activeColor = Color.White.copy(alpha = if (active) 0.92f else 0.30f),
+                inactiveColor = Color.White.copy(alpha = if (active) 0.16f else 0.08f),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Slider(
+                value = settings.hoverOpenDelayMs.toFloat(),
+                enabled = active,
+                onValueChange = { v ->
+                    val snapped = ((v / 50f).roundToInt() * 50).coerceIn(0, EDGE_DROP_MAX_HOVER_DELAY_MS)
+                    EdgeDropManager.updateSettings {
+                        it.copy(hoverOpenDelayMs = snapped, hoverDelayConfigured = true)
+                    }
+                },
+                valueRange = 0f..EDGE_DROP_MAX_HOVER_DELAY_MS.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                    disabledThumbColor = Color.White.copy(alpha = 0.35f),
+                    disabledActiveTrackColor = Color.White.copy(alpha = 0.35f),
+                    disabledInactiveTrackColor = Color.White.copy(alpha = 0.10f),
+                ),
+            )
+        }
+    }
+}
+
+private fun formatHoverDelayLabel(ms: Int): String = when {
+    ms <= 0 -> "0 ms (Instan)"
+    ms < 1000 -> "$ms ms"
+    ms % 1000 == 0 -> "$ms ms (${ms / 1000} detik)"
+    else -> {
+        val sec = java.lang.String.format(java.util.Locale.US, "%.2f", ms / 1000.0).trimEnd('0').trimEnd('.')
+        "$ms ms ($sec detik)"
     }
 }
 
@@ -459,7 +569,7 @@ private fun LyricTextSizeSettingBlock(
             if (compact) {
                 "Ukuran Teks Lirik: ${settings.lyricTextScalePercent}%"
             } else {
-                "Ukuran Teks Lirik Edge-Drop: ${settings.lyricTextScalePercent}%"
+                "Ukuran Teks Lirik Lumina Drop: ${settings.lyricTextScalePercent}%"
             },
             color = Color.White,
             fontSize = if (compact) 12.sp else 13.sp,
@@ -474,7 +584,7 @@ private fun LyricTextSizeSettingBlock(
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
-            listOf(80, 100, 125, 150).forEach { pct ->
+            listOf(80, 100, 150, 200).forEach { pct ->
                 BladeChoicePill(
                     label = "$pct%",
                     selected = settings.lyricTextScalePercent == pct,
@@ -483,19 +593,35 @@ private fun LyricTextSizeSettingBlock(
                 )
             }
         }
-        Slider(
-            value = settings.lyricTextScalePercent.toFloat(),
-            onValueChange = { v ->
-                val snapped = ((v / 5f).roundToInt() * 5).coerceIn(60, 180)
-                EdgeDropManager.updateSettings { it.copy(lyricTextScalePercent = snapped) }
-            },
-            valueRange = 60f..180f,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-            ),
-        )
+        if (compact) {
+            val fraction = ((settings.lyricTextScalePercent - 60f) / 140f).coerceIn(0f, 1f)
+            DesktopThinSlider(
+                value = fraction,
+                onValueChange = { frac ->
+                    val snapped = (((60f + frac * 140f) / 5f).roundToInt() * 5).coerceIn(60, 200)
+                    EdgeDropManager.updateSettings { it.copy(lyricTextScalePercent = snapped) }
+                },
+                idleHeight = 6.dp,
+                activeHeight = 9.dp,
+                activeColor = Color.White.copy(alpha = 0.92f),
+                inactiveColor = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Slider(
+                value = settings.lyricTextScalePercent.toFloat(),
+                onValueChange = { v ->
+                    val snapped = ((v / 5f).roundToInt() * 5).coerceIn(60, 200)
+                    EdgeDropManager.updateSettings { it.copy(lyricTextScalePercent = snapped) }
+                },
+                valueRange = 60f..200f,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                ),
+            )
+        }
     }
 }
 
@@ -536,7 +662,7 @@ fun DesktopEdgeDropSettingsDialog(onDismiss: () -> Unit) {
         Column(Modifier.padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Pengaturan Edge-Drop", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Pengaturan Lumina Drop", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
                         "Laci clipboard, drag-drop, preview, emoji & mini-player tepi layar Windows",
                         color = EdgeTheme.TextTertiary,
@@ -560,7 +686,7 @@ fun DesktopEdgeDropSettingsDialog(onDismiss: () -> Unit) {
                 item {
                     BladeSettingCard {
                         BladeToggleItem(
-                            title = "Aktifkan Edge-Drop di LuminaChord",
+                            title = "Aktifkan Lumina Drop di LuminaChord",
                             subtitle = "Menampilkan laci tepi layar + pemantau clipboard + shortcut global",
                             checked = settings.enabled,
                             onCheckedChange = { EdgeDropManager.setFeatureEnabled(it) },
@@ -629,25 +755,7 @@ fun DesktopEdgeDropSettingsDialog(onDismiss: () -> Unit) {
 
                 item {
                     BladeSettingCard {
-                        Text(
-                            "Jeda Hover Sebelum Membuka: ${settings.hoverOpenDelayMs} ms",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Slider(
-                            value = settings.hoverOpenDelayMs.toFloat(),
-                            onValueChange = { v ->
-                                val snapped = ((v / 50f).roundToInt() * 50).coerceIn(0, 1000)
-                                EdgeDropManager.updateSettings { it.copy(hoverOpenDelayMs = snapped) }
-                            },
-                            valueRange = 0f..1000f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-                            ),
-                        )
+                        HoverOpenDelaySettingBlock(settings = settings, compact = false)
                     }
                 }
 

@@ -11,8 +11,9 @@ import java.util.UUID
 import java.util.prefs.Preferences
 
 /** Small OS-backed store for desktop state; no Android Context is required. */
-class DesktopPersistence {
-    internal val preferences = Preferences.userRoot().node("com.music.bitchord.desktop")
+class DesktopPersistence(
+    internal val preferences: Preferences = Preferences.userRoot().node("com.music.bitchord.desktop"),
+) {
     private val sourceJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -246,6 +247,10 @@ class DesktopPersistence {
     private fun writeLines(key: String, lines: List<String>) =
         DesktopPreferenceChunks.write(preferences, key, lines.joinToString("\n"))
 
+    internal fun encodeSongLine(song: Song): String = encodeSong(song)
+
+    internal fun decodeSongLine(value: String): Song? = decodeSong(value)
+
     private fun encodeSong(song: Song): String = listOf(
         song.videoId,
         song.title,
@@ -308,7 +313,7 @@ class DesktopPersistence {
     private fun decode(value: String): String =
         runCatching { String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8) }.getOrDefault("")
 
-    private companion object {
+    internal companion object {
         const val KEY_LIKED_IDS = "liked_ids"
         const val KEY_DISLIKED_IDS = "disliked_ids"
         const val KEY_HISTORY = "history"
@@ -322,9 +327,10 @@ class DesktopPersistence {
         private const val KEY_AUDIO_QUALITY_RUNGS = "audio_quality_rungs"
         const val KEY_SOURCE_CONFIGS = "source_configs"
         const val KEY_SOURCE_CONFIGS_PROTECTED = "source_configs_dpapi_v1"
-        const val MAX_HISTORY = 100
-        const val MAX_QUEUE = 200
-        const val DELIMITER = "|"
+        private const val MAX_HISTORY = 100
+        const val MAX_QUEUE_ITEMS = 200
+        private const val MAX_QUEUE = MAX_QUEUE_ITEMS
+        private const val DELIMITER = "|"
         const val PLAYLIST_DELIMITER = "#"
         const val SONG_DELIMITER = ";"
     }

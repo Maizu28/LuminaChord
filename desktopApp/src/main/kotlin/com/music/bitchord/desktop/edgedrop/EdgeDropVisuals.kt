@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -48,8 +49,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -90,48 +93,162 @@ internal object EdgeTheme {
     val PairedGreen = Color(0xFF4ADE80)
 }
 
-internal val EDGE_BLADE_WIDTH = 270.dp
+internal val EDGE_BLADE_WIDTH = 286.dp
 internal val EDGE_FLYOUT_WIDTH = 440.dp
 internal val EDGE_FLYOUT_GAP = 12.dp
 internal val EDGE_FLARE_SIZE = 30.dp
 internal val EDGE_TOP_DOCK_HEIGHT = 210.dp
 
+internal data class SpecularHighlightGeometry(
+    val clampedCursor: Offset,
+    val topFocusX: Float,
+    val topRimAlpha: Float,
+    val hoverRadius: Float,
+)
+
+internal fun computeSpecularHighlightGeometry(
+    width: Float,
+    height: Float,
+    cursor: Offset?,
+    hoverAlpha: Float,
+): SpecularHighlightGeometry {
+    val safeW = width.coerceAtLeast(1f)
+    val safeH = height.coerceAtLeast(1f)
+    val t = hoverAlpha.coerceIn(0f, 1f)
+    val cx = (cursor?.x ?: (safeW * 0.5f)).coerceIn(0f, safeW)
+    val cy = (cursor?.y ?: (safeH * 0.5f)).coerceIn(0f, safeH)
+    val topFocusX = (safeW * 0.5f) + (cx - safeW * 0.5f) * t
+    val topProximity = 1f - (cy / safeH) * 0.40f
+    val topRimAlpha = (0.22f + 0.18f * t * topProximity).coerceIn(0f, 0.45f)
+    val hoverRadius = (maxOf(safeW, safeH) * 0.56f).coerceAtLeast(64f)
+    return SpecularHighlightGeometry(
+        clampedCursor = Offset(cx, cy),
+        topFocusX = topFocusX,
+        topRimAlpha = topRimAlpha,
+        hoverRadius = hoverRadius,
+    )
+}
+
 /**
- * Draws Edge-Drop's subtle 1px top specular radial light-reflection and bottom rim (`.item::before`)
- * instead of heavy outlined borders.
+ * Draws Edge-Drop's subtle specular glass reflection (`.item::before` rim + hover directional glow):
+ * rests cleanly centered along the top edge, and smoothly tracks the mouse cursor across the card
+ * surface and perimeter rim when hovered.
  */
-internal fun Modifier.edgeCardSpecular(cornerRadius: Dp = 18.dp): Modifier = drawWithContent {
-    drawContent()
-    val r = cornerRadius.toPx()
-    val topBrush = Brush.radialGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.22f),
-            Color.White.copy(alpha = 0.08f),
-            Color.Transparent,
-        ),
-        center = Offset(size.width / 2f, 0.5f),
-        radius = (size.width * 0.42f).coerceAtLeast(16f),
+internal fun Modifier.edgeCardSpecular(cornerRadius: Dp = 18.dp): Modifier = composed {
+    var pointerPos by remember { mutableStateOf<Offset?>(null) }
+    var hovered by remember { mutableStateOf(false) }
+    val hoverAlpha by animateFloatAsState(
+        targetValue = if (hovered) 1f else 0f,
+        animationSpec = tween(durationMillis = if (hovered) 110 else 240),
+        label = "edgeCardSpecularHover",
     )
-    drawLine(
-        brush = topBrush,
-        start = Offset(r * 0.45f, 0.5f),
-        end = Offset((size.width - r * 0.45f).coerceAtLeast(r * 0.5f), 0.5f),
-        strokeWidth = 1f,
-    )
-    val bottomBrush = Brush.horizontalGradient(
-        colorStops = arrayOf(
-            0f to Color.Transparent,
-            0.2f to Color.White.copy(alpha = 0.035f),
-            0.8f to Color.White.copy(alpha = 0.035f),
-            1f to Color.Transparent,
-        ),
-    )
-    drawLine(
-        brush = bottomBrush,
-        start = Offset(0f, size.height - 0.5f),
-        end = Offset(size.width, size.height - 0.5f),
-        strokeWidth = 1f,
-    )
+
+    this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pos = event.changes.firstOrNull()?.position
+                    when (event.type) {
+                        PointerEventType.Enter -> {
+                            hovered = true
+                            if (pos != null) pointerPos = pos
+                        }
+                        PointerEventType.Move -> {
+                            hovered = true
+                            if (pos != null) pointerPos = pos
+                        }
+                        PointerEventType.Exit -> {
+                            hovered = false
+                        }
+                    }
+                }
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            val r = cornerRadius.toPx()
+            val geom = computeSpecularHighlightGeometry(
+                width = size.width,
+                height = size.height,
+                cursor = pointerPos,
+                hoverAlpha = hoverAlpha,
+            )
+
+            // Subtle cursor-following frosted glass surface sheen on hover
+            if (hoverAlpha > 0.005f) {
+                val surfaceBrush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.068f * hoverAlpha),
+                        Color.White.copy(alpha = 0.022f * hoverAlpha),
+                        Color.Transparent,
+                    ),
+                    center = geom.clampedCursor,
+                    radius = geom.hoverRadius,
+                )
+                drawRoundRect(
+                    brush = surfaceBrush,
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = CornerRadius(r, r),
+                )
+
+                // Directional perimeter rim highlight illuminated nearest the hovered mouse cursor
+                val rimStrokePx = 1.4f
+                val halfStroke = rimStrokePx * 0.5f
+                val rimBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to Color.White.copy(alpha = 0.44f * hoverAlpha),
+                        0.45f to Color.White.copy(alpha = 0.14f * hoverAlpha),
+                        1f to Color.Transparent,
+                    ),
+                    center = geom.clampedCursor,
+                    radius = geom.hoverRadius * 0.92f,
+                )
+                drawRoundRect(
+                    brush = rimBrush,
+                    topLeft = Offset(halfStroke, halfStroke),
+                    size = Size(
+                        (size.width - rimStrokePx).coerceAtLeast(0f),
+                        (size.height - rimStrokePx).coerceAtLeast(0f),
+                    ),
+                    cornerRadius = CornerRadius((r - halfStroke).coerceAtLeast(0f), (r - halfStroke).coerceAtLeast(0f)),
+                    style = Stroke(width = rimStrokePx),
+                )
+            }
+
+            // Signature top edge specular line (centered at rest, smoothly follows pointer X on hover)
+            val topBrush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = geom.topRimAlpha),
+                    Color.White.copy(alpha = 0.08f + 0.05f * hoverAlpha),
+                    Color.Transparent,
+                ),
+                center = Offset(geom.topFocusX, 0.5f),
+                radius = (size.width * 0.42f).coerceAtLeast(16f),
+            )
+            drawLine(
+                brush = topBrush,
+                start = Offset(r * 0.45f, 0.5f),
+                end = Offset((size.width - r * 0.45f).coerceAtLeast(r * 0.5f), 0.5f),
+                strokeWidth = 1f,
+            )
+
+            val bottomBrush = Brush.horizontalGradient(
+                colorStops = arrayOf(
+                    0f to Color.Transparent,
+                    0.2f to Color.White.copy(alpha = 0.035f),
+                    0.8f to Color.White.copy(alpha = 0.035f),
+                    1f to Color.Transparent,
+                ),
+            )
+            drawLine(
+                brush = bottomBrush,
+                start = Offset(0f, size.height - 0.5f),
+                end = Offset(size.width, size.height - 0.5f),
+                strokeWidth = 1f,
+            )
+        }
 }
 
 internal enum class FlareCorner {
@@ -238,6 +355,7 @@ internal data class SegmentedSlot<T>(
     val value: T,
     val label: String,
     val icon: ImageVector,
+    val badgeColor: Color? = null,
 )
 
 /**
@@ -323,6 +441,16 @@ internal fun <T> EdgeSegmentedControl(
                         tint = ink,
                         modifier = Modifier.size(14.dp),
                     )
+                    if (slot.badgeColor != null && !isSelected) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 3.dp)
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(slot.badgeColor),
+                        )
+                    }
                 }
             }
         }

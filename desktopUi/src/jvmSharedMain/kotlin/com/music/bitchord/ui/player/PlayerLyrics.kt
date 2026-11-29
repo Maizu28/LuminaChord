@@ -598,7 +598,7 @@ internal fun computeLyricViewportMetrics(
     containToBounds: Boolean,
     isSynced: Boolean,
 ): LyricViewportMetrics {
-    val clampedUserScale = userScale.coerceIn(0.6f, 1.8f)
+    val clampedUserScale = userScale.coerceIn(0.6f, 2.0f)
     val widthRatio = (maxWidthDp * 0.086f) / 34f
     val heightRatio = (maxHeightDp * 0.120f) / 34f
     val baseScale = minOf(widthRatio, heightRatio).coerceIn(0.38f, 1.0f)
@@ -607,12 +607,12 @@ internal fun computeLyricViewportMetrics(
         val containedHeightRatio = (maxHeightDp * 0.125f) / 34f
         val containedBaseScale = minOf(widthRatio, containedHeightRatio).coerceIn(0.38f, 1.0f)
         val innerWidthDp = (maxWidthDp - 16f).coerceAtLeast(60f)
-        val maxSpByWidth = (innerWidthDp * 0.145f).coerceIn(13f, 36f)
-        val maxSpByHeight = ((maxHeightDp - 12f).coerceAtLeast(48f) * 0.24f).coerceIn(13f, 36f)
-        val maxAllowedSp = minOf(36f, maxSpByWidth, maxSpByHeight)
+        val maxSpByWidth = (innerWidthDp * 0.155f).coerceIn(13f, 38f)
+        val maxSpByHeight = ((maxHeightDp - 10f).coerceAtLeast(48f) * 0.275f).coerceIn(13f, 38f)
+        val maxAllowedSp = minOf(38f, maxSpByWidth, maxSpByHeight)
         (34f * containedBaseScale * clampedUserScale).coerceIn(10.5f, maxAllowedSp)
     } else {
-        (34f * baseScale * clampedUserScale).coerceIn(10.5f, 46f)
+        (34f * baseScale * clampedUserScale).coerceIn(10.5f, 48f)
     }
 
     val lyricScale = effectiveSyncedSp / 34f

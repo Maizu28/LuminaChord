@@ -1,19 +1,28 @@
 package com.music.bitchord.desktop
 
+import androidx.compose.ui.geometry.Offset
+import com.music.bitchord.data.lyrics.LyricLine
+import com.music.bitchord.data.model.Song
 import com.music.bitchord.desktop.edgedrop.DragSubRequest
 import com.music.bitchord.desktop.edgedrop.EdgeDropCodeDetector
 import com.music.bitchord.desktop.edgedrop.EdgeDropColorParser
 import com.music.bitchord.desktop.edgedrop.EdgeDropEmojiCatalog
+import com.music.bitchord.desktop.edgedrop.EdgeDropItem
+import com.music.bitchord.desktop.edgedrop.EdgeDropMusicBridge
 import com.music.bitchord.desktop.edgedrop.EdgeDropSettings
 import com.music.bitchord.desktop.edgedrop.EdgeDropStickProbe
 import com.music.bitchord.desktop.edgedrop.EdgeDropStore
 import com.music.bitchord.desktop.edgedrop.EdgeDropUrlParser
+import com.music.bitchord.desktop.edgedrop.EdgeFilterType
 import com.music.bitchord.desktop.edgedrop.EdgeImageEntry
 import com.music.bitchord.desktop.edgedrop.EdgeItemKind
 import com.music.bitchord.desktop.edgedrop.EdgeWorkArea
 import com.music.bitchord.desktop.edgedrop.MergeOutcome
 import com.music.bitchord.desktop.edgedrop.SeamTrackerState
 import com.music.bitchord.desktop.edgedrop.StickEdge
+import com.music.bitchord.desktop.edgedrop.computeSpecularHighlightGeometry
+import com.music.bitchord.desktop.edgedrop.filterEdgeClipboardItems
+import com.music.bitchord.playback.PlaybackPosition
 import java.nio.file.Files
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -157,7 +166,202 @@ class EdgeDropTest {
         assertEquals(100, defaultSettings.lyricTextScalePercent)
 
         assertEquals(60, EdgeDropSettings(lyricTextScalePercent = 20).normalized().lyricTextScalePercent)
-        assertEquals(180, EdgeDropSettings(lyricTextScalePercent = 250).normalized().lyricTextScalePercent)
+        assertEquals(200, EdgeDropSettings(lyricTextScalePercent = 200).normalized().lyricTextScalePercent)
+        assertEquals(200, EdgeDropSettings(lyricTextScalePercent = 250).normalized().lyricTextScalePercent)
         assertEquals(135, EdgeDropSettings(lyricTextScalePercent = 135).normalized().lyricTextScalePercent)
+    }
+
+    @Test
+    fun specularHighlightGeometryTracksHoveredCursorAndClampsBounds() {
+        val resting = computeSpecularHighlightGeometry(
+            width = 300f,
+            height = 140f,
+            cursor = Offset(260f, 10f),
+            hoverAlpha = 0f,
+        )
+        assertEquals(150f, resting.topFocusX, 0.01f)
+        assertEquals(0.22f, resting.topRimAlpha, 0.001f)
+
+        val hoveredRight = computeSpecularHighlightGeometry(
+            width = 300f,
+            height = 140f,
+            cursor = Offset(260f, 10f),
+            hoverAlpha = 1f,
+        )
+        assertEquals(260f, hoveredRight.topFocusX, 0.01f)
+        assertTrue(hoveredRight.topRimAlpha > resting.topRimAlpha)
+
+        val hoveredOutOfBounds = computeSpecularHighlightGeometry(
+            width = 300f,
+            height = 140f,
+            cursor = Offset(-50f, 999f),
+            hoverAlpha = 1f,
+        )
+        assertEquals(0f, hoveredOutOfBounds.clampedCursor.x, 0.01f)
+        assertEquals(140f, hoveredOutOfBounds.clampedCursor.y, 0.01f)
+    }
+
+    @Test
+    fun reactiveStateAndBackgroundBridgeUpdateImmediatelyOnTrackAdvance() {
+        val songOne = Song(
+            videoId = "yt1",
+            title = "Young and Beautiful",
+            artist = "Lana Del Rey",
+            thumbnailUrl = null,
+            fromAutoplay = false,
+        )
+        val songTwo = Song(
+            videoId = "yt2",
+            title = "Stop the Wedding",
+            artist = "Artist Two",
+            thumbnailUrl = null,
+            fromAutoplay = false,
+        )
+
+        val selectedState = ReactiveState<Song?>(songOne)
+        assertEquals(songOne, selectedState.flow.value)
+
+        // Simulate background track end advancing song without any Compose recomposition.
+        selectedState.value = songTwo
+        assertEquals(songTwo, selectedState.flow.value)
+
+        val playerPos = PlaybackPosition()
+        val mobilePos = PlaybackPosition()
+        val effTwo = resolveEffectivePlayback(
+            playback = DesktopPlaybackState(song = songTwo, isPlaying = true, durationMs = 215_000L),
+            selectedSong = selectedState.flow.value,
+            syncActiveOutput = "desktop",
+            syncClients = emptyList(),
+            syncMobileSession = null,
+            localSongs = emptyList(),
+        )
+        assertEquals("yt2", effTwo.effectiveSelectedSong?.videoId)
+        assertTrue(effTwo.effectiveIsPlaying)
+        assertEquals(215_000L, effTwo.playingLengthMs)
+
+        val snap = buildEdgeMusicSnapshot(
+            effective = effTwo,
+            playerPosition = playerPos,
+            mobilePlayerPosition = mobilePos,
+            lyrics = DesktopLyrics(
+                source = "LRCLIB",
+                lines = listOf(LyricLine(timeMs = 1_000L, text = "Stop the wedding")),
+            ),
+            lyricsLoading = false,
+            lyricsOrder = listOf("LRCLIB"),
+            lyricsOn = setOf("LRCLIB"),
+            lyricsProviderResults = emptyMap(),
+            syncedLyrics = true,
+            lyricsOnly = null,
+            lyricsQuery = null,
+        )
+        EdgeDropMusicBridge.publish(snap)
+        assertEquals("Stop the Wedding", EdgeDropMusicBridge.snapshot.value.song?.title)
+        assertEquals(215_000L, EdgeDropMusicBridge.snapshot.value.durationMs)
+        assertEquals("Stop the wedding", EdgeDropMusicBridge.snapshot.value.lyrics?.firstOrNull()?.text)
+    }
+
+    @Test
+    fun hoverDelaySettingsMigrateLegacyZeroPreserveExplicitZeroAndClampBounds() {
+        val fresh = EdgeDropSettings()
+        assertEquals(500, fresh.hoverOpenDelayMs)
+        assertFalse(fresh.hoverDelayConfigured)
+
+        // Legacy unconfigured 0ms migrates cleanly to comfortable 500ms default.
+        val legacyZero = EdgeDropSettings(hoverOpenDelayMs = 0, hoverDelayConfigured = false).normalized()
+        assertEquals(500, legacyZero.hoverOpenDelayMs)
+
+        // Explicit 0ms chosen by user stays 0ms.
+        val explicitZero = EdgeDropSettings(hoverOpenDelayMs = 0, hoverDelayConfigured = true).normalized()
+        assertEquals(0, explicitZero.hoverOpenDelayMs)
+
+        // Custom delays up to 3000ms are preserved and clamped above 3000ms.
+        assertEquals(1500, EdgeDropSettings(hoverOpenDelayMs = 1500, hoverDelayConfigured = true).normalized().hoverOpenDelayMs)
+        assertEquals(3000, EdgeDropSettings(hoverOpenDelayMs = 5000, hoverDelayConfigured = true).normalized().hoverOpenDelayMs)
+        assertEquals(0, EdgeDropSettings(hoverOpenDelayMs = -100, hoverDelayConfigured = true).normalized().hoverOpenDelayMs)
+    }
+
+    @Test
+    fun hoverDwellProbeToleratesEdgeDriftAndCancelsWhenLeavingEdge() {
+        val wa = EdgeWorkArea(x = 0, y = 0, width = 1920, height = 1080, isPrimary = true)
+        val first = EdgeDropStickProbe.probe(960, 1, wa, StickEdge.TOP, 3, 1000L, SeamTrackerState())
+        assertTrue(first.armedInEdge)
+        assertTrue(
+            EdgeDropStickProbe.shouldMaintainHoverDwell(
+                probe = first,
+                hotZoneWidthPx = 3,
+                inHotZoneAxis = true,
+                externalDrag = false,
+                alreadyDwelling = false,
+            ),
+        )
+
+        // Slight rapid horizontal tremor at y=2 while dwelling does not reset timer.
+        val jitter = EdgeDropStickProbe.probe(995, 2, wa, StickEdge.TOP, 3, 1016L, first.nextState)
+        assertFalse(jitter.armedInEdge)
+        assertTrue(
+            EdgeDropStickProbe.shouldMaintainHoverDwell(
+                probe = jitter,
+                hotZoneWidthPx = 3,
+                inHotZoneAxis = true,
+                externalDrag = false,
+                alreadyDwelling = true,
+            ),
+        )
+
+        // Pulling cursor downward away from top edge cancels dwell immediately.
+        val leftEdge = EdgeDropStickProbe.probe(995, 16, wa, StickEdge.TOP, 3, 1032L, jitter.nextState)
+        assertFalse(
+            EdgeDropStickProbe.shouldMaintainHoverDwell(
+                probe = leftEdge,
+                hotZoneWidthPx = 3,
+                inHotZoneAxis = true,
+                externalDrag = false,
+                alreadyDwelling = true,
+            ),
+        )
+
+        assertEquals(1200L, EdgeDropStickProbe.effectiveHoverDelayMs(1200, externalDrag = false))
+        assertEquals(40L, EdgeDropStickProbe.effectiveHoverDelayMs(0, externalDrag = false))
+        assertEquals(140L, EdgeDropStickProbe.effectiveHoverDelayMs(1500, externalDrag = true))
+    }
+
+    @Test
+    fun filterSeparatesPinnedItemsIntoPinnedTabAndKeepsRecentPure() {
+        val pinnedItem = EdgeDropItem(
+            id = "p1",
+            kind = EdgeItemKind.TEXT,
+            capturedAtMs = 1000L,
+            pinned = true,
+            text = "Pinned secret token",
+        )
+        val recentItem = EdgeDropItem(
+            id = "r1",
+            kind = EdgeItemKind.TEXT,
+            capturedAtMs = 2000L,
+            pinned = false,
+            text = "Recent note",
+        )
+        val recentUrl = EdgeDropItem(
+            id = "r2",
+            kind = EdgeItemKind.TEXT,
+            capturedAtMs = 3000L,
+            pinned = false,
+            isUrl = true,
+            text = "https://luminachord.app",
+        )
+        val all = listOf(pinnedItem, recentItem, recentUrl)
+
+        val recentView = filterEdgeClipboardItems(all, EdgeFilterType.ALL, "")
+        assertEquals(listOf("r1", "r2"), recentView.map { it.id })
+
+        val pinnedView = filterEdgeClipboardItems(all, EdgeFilterType.PINNED, "")
+        assertEquals(listOf("p1"), pinnedView.map { it.id })
+
+        val filteredPinned = filterEdgeClipboardItems(all, EdgeFilterType.PINNED, "token")
+        assertEquals(listOf("p1"), filteredPinned.map { it.id })
+
+        val linkView = filterEdgeClipboardItems(all, EdgeFilterType.LINKS, "")
+        assertEquals(listOf("r2"), linkView.map { it.id })
     }
 }

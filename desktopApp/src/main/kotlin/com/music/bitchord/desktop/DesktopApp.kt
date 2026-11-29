@@ -346,7 +346,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -405,6 +411,12 @@ internal fun desktopSwitchColors() = SwitchDefaults.colors(
     uncheckedTrackColor = Color.White.copy(alpha = 0.10f),
     uncheckedThumbColor = Color.White.copy(alpha = 0.35f),
     uncheckedBorderColor = Color.Transparent,
+    disabledCheckedTrackColor = Color.White.copy(alpha = 0.38f),
+    disabledCheckedThumbColor = Color.Black.copy(alpha = 0.65f),
+    disabledCheckedBorderColor = Color.Transparent,
+    disabledUncheckedTrackColor = Color.White.copy(alpha = 0.06f),
+    disabledUncheckedThumbColor = Color.White.copy(alpha = 0.22f),
+    disabledUncheckedBorderColor = Color.Transparent,
 )
 internal val DesktopSecondary = Color(0xFF8E8E93)
 internal val DesktopDivider = Color(0xFF2C2C2E)
@@ -537,6 +549,10 @@ fun BitChordDesktopApp() {
     var personalPositionStash by remember { mutableStateOf(0L) }
     var personalPlayingStash by remember { mutableStateOf(false) }
     val persistence = remember { DesktopPersistence() }
+    val resumeStore = remember(persistence) { DesktopPlaybackResumeStore(persistence) }
+    val startupResume = remember(persistence, resumeStore) {
+        DesktopPlaybackResume.restoreStartup(persistence = persistence, resumeStore = resumeStore)
+    }
     var availableUpdate by remember { mutableStateOf<DesktopUpdateChecker.UpdateInfo?>(null) }
     LaunchedEffect(Unit) { availableUpdate = DesktopUpdateChecker.check() }
     availableUpdate?.let { update ->
@@ -616,16 +632,11 @@ fun BitChordDesktopApp() {
     var exploreReloads by remember { mutableStateOf(0) }
     var moodGenreReloads by remember { mutableStateOf(0) }
     var moodGenreShelves by remember { mutableStateOf<UiState<List<HomeShelf>>>(UiState.Loading) }
-    var selectedSong by remember { mutableStateOf<Song?>(null) }
+    val selectedSongState = remember { ReactiveState<Song?>(startupResume.song) }
+    var selectedSong by selectedSongState
     // The live queue: what is playing, what played before it, what is next.
-    var liveQueue by remember {
-        mutableStateOf(
-            DesktopQueue.restored(
-                persistence.queue(),
-                persistence.string("queue_index", "0").toIntOrNull() ?: 0,
-            ),
-        )
-    }
+    val liveQueueState = remember { ReactiveState(startupResume.queue) }
+    var liveQueue by liveQueueState
     // The order the queue was in before shuffle rearranged it, so the toggle can be undone.
     var preShuffleOrder by remember { mutableStateOf<List<String>>(emptyList()) }
     // One party AutoPlay top-up at a time; see topUpPartyAutoplay.
@@ -636,21 +647,25 @@ fun BitChordDesktopApp() {
     // History screen is and what makes a phone and a desktop agree.
     var history by remember { mutableStateOf(persistence.history()) }
     var remoteHistory by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var likedIds by remember { mutableStateOf(persistence.likedIds()) }
+    val likedIdsState = remember { ReactiveState(persistence.likedIds()) }
+    var likedIds by likedIdsState
     // In-flight tail of the Liked Music chain; replaced whenever the library is fetched again.
     var likedSyncJob by remember { mutableStateOf<Job?>(null) }
     var dislikedIds by remember { mutableStateOf(persistence.dislikedIds()) }
     val overlays = remember { DesktopOverlays() }
     var downloads by remember { mutableStateOf(persistence.downloads()) }
-    var localSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    val localSongsState = remember { ReactiveState<List<Song>>(emptyList()) }
+    var localSongs by localSongsState
     val downloadQueue by DesktopDownloadQueue.active.collectAsState()
     val downloadInProgress = downloadQueue.keys
     var playlists by remember { mutableStateOf(persistence.playlists()) }
-    var statsRevision by remember { mutableStateOf(0L) }
+    val statsRevisionState = remember { ReactiveState(0L) }
+    var statsRevision by statsRevisionState
     var replayPeriod by remember { mutableStateOf(DesktopReplayPeriod.ALL_TIME) }
     val replayHolder = remember { DesktopAccounts.active()?.name.orEmpty() }
     var replaySummary by remember { mutableStateOf(DesktopListeningStats.summary()) }
-    var statsCountedSongs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val statsCountedSongsState = remember { ReactiveState<Set<String>>(emptySet()) }
+    var statsCountedSongs by statsCountedSongsState
     var playlistTarget by remember { mutableStateOf<Song?>(null) }
     // One busy flag and one message for every playlist edit: only one of them can be in flight,
     // because each is driven by a dialog that is modal.
@@ -661,10 +676,12 @@ fun BitChordDesktopApp() {
     // but rarely its ids — a home-feed tile carries neither — so without this
     // the credit under the title is not a link at all. Android does the same
     // thing, and for the same reason; see its `links` in MainActivity.
-    var trackLinks by remember { mutableStateOf<Song?>(null) }
+    val trackLinksState = remember { ReactiveState<Song?>(null) }
+    var trackLinks by trackLinksState
     // Settings is a modal over whatever page is open, the way Music puts its own preferences in a
     // sheet rather than a navigation destination.
-    var autoplay by remember { mutableStateOf(persistence.boolean("autoplay", true)) }
+    val autoplayState = remember { ReactiveState(persistence.boolean("autoplay", true)) }
+    var autoplay by autoplayState
     var dontRepeatSuggestions by remember {
         mutableStateOf(persistence.boolean(KEY_DONT_REPEAT_SUGGESTIONS, false))
     }
@@ -678,29 +695,37 @@ fun BitChordDesktopApp() {
     // than once per recomposition.
     var autoplaySeed by remember { mutableStateOf<String?>(null) }
     var autoplayJob by remember { mutableStateOf<Job?>(null) }
-    var automix by remember { mutableStateOf(persistence.boolean("automix", false)) }
+    val automixState = remember { ReactiveState(persistence.boolean("automix", false)) }
+    var automix by automixState
     // A manual skip blends into the already-prepared next track over ~15s instead of cutting.
-    var automixOnSkip by remember { mutableStateOf(persistence.boolean("automix_on_skip", false)) }
+    val automixOnSkipState = remember { ReactiveState(persistence.boolean("automix_on_skip", false)) }
+    var automixOnSkip by automixOnSkipState
     // Apple-style Automix phrase length in bars: 0 = adaptive (default), 8 or 16 = fixed.
-    var automixPhraseBars by remember {
-        mutableStateOf(persistence.string("automix_phrase_bars", "0").toIntOrNull()?.let { if (it == 8 || it == 16) it else 0 } ?: 0)
+    val automixPhraseBarsState = remember {
+        ReactiveState(persistence.string("automix_phrase_bars", "0").toIntOrNull()?.let { if (it == 8 || it == 16) it else 0 } ?: 0)
     }
+    var automixPhraseBars by automixPhraseBarsState
     var automixPerformance by remember {
         mutableStateOf(
             runCatching { AutomixPerformanceMode.valueOf(persistence.string("automix_performance", "BALANCED")) }
                 .getOrDefault(AutomixPerformanceMode.BALANCED),
         )
     }
-    var shuffle by remember { mutableStateOf(persistence.boolean("shuffle", false)) }
-    var repeatMode by remember {
-        mutableStateOf(
+    val shuffleState = remember { ReactiveState(persistence.boolean("shuffle", false)) }
+    var shuffle by shuffleState
+    val repeatModeState = remember {
+        ReactiveState(
             runCatching { DesktopRepeatMode.valueOf(persistence.string("repeat_mode", "OFF")) }
                 .getOrDefault(DesktopRepeatMode.OFF),
         )
     }
-    var playbackSpeed by remember { mutableStateOf(persistence.string("playback_speed", "1.0").toFloatOrNull() ?: 1.0f) }
-    var volume by remember { mutableStateOf(persistence.string("volume", "1.0").toFloatOrNull()?.coerceIn(0.0f, 1.0f) ?: 1.0f) }
-    var crossfadeSeconds by remember { mutableStateOf(persistence.string("crossfade_seconds", "0").toIntOrNull()?.coerceIn(0, 12) ?: 0) }
+    var repeatMode by repeatModeState
+    val playbackSpeedState = remember { ReactiveState(persistence.string("playback_speed", "1.0").toFloatOrNull() ?: 1.0f) }
+    var playbackSpeed by playbackSpeedState
+    val volumeState = remember { ReactiveState(persistence.string("volume", "1.0").toFloatOrNull()?.coerceIn(0.0f, 1.0f) ?: 1.0f) }
+    var volume by volumeState
+    val crossfadeSecondsState = remember { ReactiveState(persistence.string("crossfade_seconds", "0").toIntOrNull()?.coerceIn(0, 12) ?: 0) }
+    var crossfadeSeconds by crossfadeSecondsState
     var downloadQuality by remember { mutableStateOf(persistence.string("download_quality", "LOSSLESS")) }
     var downloadFormat by remember {
         mutableStateOf(
@@ -724,17 +749,21 @@ fun BitChordDesktopApp() {
     var spotifySignInJob by remember { mutableStateOf<Job?>(null) }
     var spotifySignInError by remember { mutableStateOf<String?>(null) }
     var showNerdStats by remember { mutableStateOf(persistence.boolean("show_nerd_stats", false)) }
-    var syncedLyrics by remember {
-        mutableStateOf(persistence.boolean(DesktopLyricsClient.KEY_SYNCED_LYRICS, true))
+    val syncedLyricsState = remember {
+        ReactiveState(persistence.boolean(DesktopLyricsClient.KEY_SYNCED_LYRICS, true))
     }
+    var syncedLyrics by syncedLyricsState
     var lyricsBlur by remember {
         mutableStateOf(persistence.boolean(DesktopLyricsClient.KEY_LYRICS_BLUR, true))
     }
-    var prioritizeSyllables by remember {
-        mutableStateOf(persistence.boolean(DesktopLyricsClient.KEY_PRIORITIZE_SYLLABLES, false))
+    val prioritizeSyllablesState = remember {
+        ReactiveState(persistence.boolean(DesktopLyricsClient.KEY_PRIORITIZE_SYLLABLES, false))
     }
-    var lyricsOrder by remember { mutableStateOf(persistence.lyricsSourceOrder()) }
-    var lyricsOn by remember { mutableStateOf(persistence.lyricsEnabledSources()) }
+    var prioritizeSyllables by prioritizeSyllablesState
+    val lyricsOrderState = remember { ReactiveState(persistence.lyricsSourceOrder()) }
+    var lyricsOrder by lyricsOrderState
+    val lyricsOnState = remember { ReactiveState(persistence.lyricsEnabledSources()) }
+    var lyricsOn by lyricsOnState
     var fullBleedArtwork by remember { mutableStateOf(persistence.boolean("full_bleed_artwork", false)) }
     var accounts by remember { mutableStateOf(DesktopAccounts.accounts()) }
     var activeAccountId by remember { mutableStateOf(DesktopAccounts.activeAccountId()) }
@@ -802,7 +831,8 @@ fun BitChordDesktopApp() {
         withContext(Dispatchers.IO) { DesktopAccounts.activate() }
         sessionRevision++
     }
-    var audioQuality by remember { mutableStateOf(persistence.audioQuality()) }
+    val audioQualityState = remember { ReactiveState(persistence.audioQuality()) }
+    var audioQuality by audioQualityState
     var sourceConfigs by remember { mutableStateOf(persistence.sourceConfigs()) }
     var sourceStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val youtubeSourceEnabled = sourceConfigs.any {
@@ -855,13 +885,66 @@ fun BitChordDesktopApp() {
         // desktop; never let a shared running order overwrite the queue restored after leaving or
         // after a process restart.
         if (DesktopListenTogether.state.value.inParty) return
-        persistence.saveQueue(liveQueue.songs)
-        persistence.saveString("queue_index", liveQueue.index.toString())
+        val (windowedSongs, adjustedIndex) = DesktopPlaybackResume.windowQueueForPersistence(
+            liveQueue.songs,
+            liveQueue.index,
+            maxQueue = DesktopPersistence.MAX_QUEUE_ITEMS,
+        )
+        persistence.saveQueue(windowedSongs)
+        persistence.saveString("queue_index", adjustedIndex.toString())
     }
 
     fun isMobileOutputSelected(): Boolean =
         DesktopMobileSyncServer.activeAudioOutput.value == "mobile" &&
             DesktopMobileSyncServer.connectedClients.value.isNotEmpty()
+
+    val latestResumeRef = remember(startupResume) {
+        java.util.concurrent.atomic.AtomicReference(
+            startupResume.song?.let { song ->
+                DesktopPlaybackResumeSnapshot(
+                    song = song,
+                    positionMs = startupResume.positionMs,
+                    durationMs = startupResume.durationMs,
+                )
+            },
+        )
+    }
+
+    fun captureDesktopResumeSnapshot(
+        overrideSong: Song? = null,
+        overridePositionMs: Long? = null,
+        overrideDurationMs: Long? = null,
+    ): DesktopPlaybackResumeSnapshot? {
+        val pb = playbackEngine.state.value
+        val song = overrideSong
+            ?: pb.song?.takeIf { !isMobileOutputSelected() }
+            ?: selectedSongState.flow.value
+            ?: return null
+        val durationMs = overrideDurationMs?.takeIf { it > 0L }
+            ?: pb.durationMs.takeIf { it > 0L && pb.song?.videoId == song.videoId }
+            ?: song.durationMillis()
+        val rawPos = overridePositionMs
+            ?: if (pb.song?.videoId == song.videoId) pb.positionMs else 0L
+        return DesktopPlaybackResumeSnapshot(
+            song = song,
+            positionMs = DesktopPlaybackResume.normalizePosition(rawPos, durationMs),
+            durationMs = durationMs,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    fun persistDesktopResumeAsync(
+        overrideSong: Song? = null,
+        overridePositionMs: Long? = null,
+        overrideDurationMs: Long? = null,
+    ) {
+        if (overrideSong == null && isMobileOutputSelected()) return
+        val snap = captureDesktopResumeSnapshot(overrideSong, overridePositionMs, overrideDurationMs) ?: return
+        latestResumeRef.set(snap)
+        scope.launch(Dispatchers.IO) {
+            resumeStore.save(snap, flushToDisk = true)
+        }
+    }
 
     fun isMobileRemoteControlActive(): Boolean =
         isMobileOutputSelected()
@@ -887,6 +970,7 @@ fun BitChordDesktopApp() {
         saveQueue()
         persistence.saveHistory(history)
         playbackEngine.load(song, startPlaying)
+        persistDesktopResumeAsync(overrideSong = song, overridePositionMs = 0L, overrideDurationMs = song.durationMillis())
         partySyncHolder[0]?.onLocalIntent(song.videoId)
         scope.launch { DesktopScrobbling.updateNowPlaying(song) }
     }
@@ -1729,11 +1813,30 @@ fun BitChordDesktopApp() {
                     selectedSong = song
                     history = (listOf(song) + history.filterNot { it.videoId == song.videoId }).take(50)
                     persistence.saveHistory(history)
+                    persistDesktopResumeAsync(
+                        overrideSong = song,
+                        overridePositionMs = playbackEngine.state.value.positionMs,
+                        overrideDurationMs = playbackEngine.state.value.durationMs,
+                    )
                     DesktopScrobbling.updateNowPlaying(song)
                     partySyncHolder[0]?.onLocalIntent()
                 }
             },
         )
+    }
+    remember(playbackEngine, startupResume) {
+        startupResume.song?.let { song ->
+            playbackEngine.restorePaused(
+                song = song,
+                positionMs = startupResume.positionMs,
+                durationMs = startupResume.durationMs,
+            )
+            if (DesktopPlaybackResume.consumeAutoResume()) {
+                DesktopMobileSyncServer.notifyDesktopPlaybackStarted()
+                playbackEngine.play()
+            }
+        }
+        true
     }
     val partySync = remember(playbackEngine) {
         DesktopPartySync(
@@ -1796,7 +1899,12 @@ fun BitChordDesktopApp() {
             return
         }
         if (partySync.handleLockedPlayPause()) return
+        val wasPlaying = playbackEngine.state.value.isPlaying
         playbackEngine.togglePlayPause()
+        if (!wasPlaying && (playbackEngine.state.value.isPlaying || playbackEngine.state.value.isLoading)) {
+            DesktopMobileSyncServer.notifyDesktopPlaybackStarted()
+        }
+        persistDesktopResumeAsync()
         partySync.onLocalIntent()
     }
 
@@ -1956,9 +2064,15 @@ fun BitChordDesktopApp() {
         onDispose { DesktopWindowsMedia.stop() }
     }
 
-    LaunchedEffect(playbackSpeed) { playbackEngine.setPlaybackSpeed(playbackSpeed) }
-    LaunchedEffect(volume) { playbackEngine.setVolume(volume) }
-    LaunchedEffect(audioQuality) { playbackEngine.setAudioQuality(audioQuality.name) }
+    LaunchedEffect(playbackEngine) {
+        playbackSpeedState.flow.collect { playbackEngine.setPlaybackSpeed(it) }
+    }
+    LaunchedEffect(playbackEngine) {
+        volumeState.flow.collect { playbackEngine.setVolume(it) }
+    }
+    LaunchedEffect(playbackEngine) {
+        audioQualityState.flow.collect { playbackEngine.setAudioQuality(it.name) }
+    }
     LaunchedEffect(automixPerformance) {
         playbackEngine.setAutomixPerformance(automixPerformance)
     }
@@ -1984,60 +2098,108 @@ fun BitChordDesktopApp() {
     // by a length this computer decides from its own copy of the audio, so every member would begin
     // the next song at a different moment and be dragged back by a correcting seek. The transition a
     // party shares is the plain one. The settings themselves are left alone and come back after.
-    val inParty = partyState.inParty
-    LaunchedEffect(automix, automixOnSkip, automixPhraseBars, crossfadeSeconds, inParty, audioQuality, selectedSong?.videoId, queue, liveQueue.index, shuffle, repeatMode) {
-        playbackEngine.setAutomixEnabled(automix && !inParty)
-        playbackEngine.setAutomixPhraseBars(if (automix && !inParty) automixPhraseBars else 0)
-        playbackEngine.setCrossfadeSeconds(if (inParty) 0 else crossfadeSeconds)
-        // A party mixes only with the plain transition, so a skip there cuts like it always did.
-        playbackEngine.setSkipMixEnabled(automixOnSkip && !inParty)
-        // Exactly what Next would play, so a crossfade can never blend into anything else. Shuffle
-        // is already the queue's order; picking "the first track that is not this one" under it
-        // blended into a song from history whenever the current one was not at the top.
-        // Repeat-one prepares nothing: the track ends and [onEnded] starts it again, rather than
-        // blending into the next one.
-        val next = selectedSong
-            ?.takeIf { repeatMode != DesktopRepeatMode.ONE }
-            ?.let { liveQueue.followingFor(it.videoId, repeatAll = repeatMode == DesktopRepeatMode.ALL) }
-        playbackEngine.prepareNext(next)
+    LaunchedEffect(playbackEngine) {
+        combine(
+            combine(
+                automixState.flow,
+                automixOnSkipState.flow,
+                automixPhraseBarsState.flow,
+                crossfadeSecondsState.flow,
+                DesktopListenTogether.state.map { it.inParty },
+            ) { am, amSkip, bars, cf, partyIn ->
+                Triple(Pair(am, amSkip), Pair(bars, cf), partyIn)
+            },
+            combine(
+                audioQualityState.flow,
+                selectedSongState.flow,
+                liveQueueState.flow,
+                shuffleState.flow,
+                repeatModeState.flow,
+            ) { qual, sel, q, shuf, rep ->
+                Triple(Pair(qual, sel), q, Pair(shuf, rep))
+            },
+        ) { (amPair, barsCf, partyIn), (qualSel, q, shufRep) ->
+            Triple(Triple(amPair, barsCf, partyIn), qualSel, Triple(q, shufRep, Unit))
+        }
+            .distinctUntilChanged()
+            .collect { (left, qualSel, right) ->
+                val (amPair, barsCf, partyIn) = left
+                val (am, amSkip) = amPair
+                val (bars, cf) = barsCf
+                val (_, sel) = qualSel
+                val (q, shufRep, _) = right
+                val (_, rep) = shufRep
+                playbackEngine.setAutomixEnabled(am && !partyIn)
+                playbackEngine.setAutomixPhraseBars(if (am && !partyIn) bars else 0)
+                playbackEngine.setCrossfadeSeconds(if (partyIn) 0 else cf)
+                // A party mixes only with the plain transition, so a skip there cuts like it always did.
+                playbackEngine.setSkipMixEnabled(amSkip && !partyIn)
+                // Exactly what Next would play, so a crossfade can never blend into anything else. Shuffle
+                // is already the queue's order; picking "the first track that is not this one" under it
+                // blended into a song from history whenever the current one was not at the top.
+                // Repeat-one prepares nothing: the track ends and [onEnded] starts it again, rather than
+                // blending into the next one.
+                val next = sel
+                    ?.takeIf { rep != DesktopRepeatMode.ONE }
+                    ?.let { q.followingFor(it.videoId, repeatAll = rep == DesktopRepeatMode.ALL) }
+                playbackEngine.prepareNext(next)
+            }
     }
     // Topped up on every track change, the way Android does it, rather than only once the queue has
-    // run dry.
-    LaunchedEffect(selectedSong?.videoId, autoplay, repeatMode) {
-        loadAutoplaySongs()
+    // run dry — collected outside main-window recomposition so closed-to-tray playback keeps queuing.
+    LaunchedEffect(playbackEngine) {
+        combine(
+            selectedSongState.flow.map { it?.videoId },
+            autoplayState.flow,
+            repeatModeState.flow,
+        ) { songId, ap, rep -> Triple(songId, ap, rep) }
+            .distinctUntilChanged()
+            .collect { loadAutoplaySongs() }
     }
-    val partyAutoplaySupplier = DesktopAutoplay.supplierId(partyState)
-    LaunchedEffect(
-        partyState.code,
-        partyState.playback.autoplayEnabled,
-        partyAutoplaySupplier,
-    ) {
-        if (partyState.inParty &&
-            partyState.playback.autoplayEnabled &&
-            partyAutoplaySupplier == partyState.you?.memberId
-        ) {
-            autoplayJob?.cancel()
-            autoplayJob = null
-            autoplaySeed = null
-            loadAutoplaySongs()
-        }
+    LaunchedEffect(playbackEngine) {
+        combine(
+            DesktopListenTogether.state.map { Triple(it.code, it.playback.autoplayEnabled, DesktopAutoplay.supplierId(it)) },
+            DesktopListenTogether.state.map { it.you?.memberId },
+        ) { a, myId -> a to myId }
+            .distinctUntilChanged()
+            .collect {
+                val party = DesktopListenTogether.state.value
+                val supplier = DesktopAutoplay.supplierId(party)
+                if (party.inParty &&
+                    party.playback.autoplayEnabled &&
+                    supplier == party.you?.memberId
+                ) {
+                    autoplayJob?.cancel()
+                    autoplayJob = null
+                    autoplaySeed = null
+                    loadAutoplaySongs()
+                }
+            }
     }
-    LaunchedEffect(liveQueue.songs.size, liveQueue.index, partyState.queue.seq) {
-        val currentId = selectedSong?.videoId
-        val shouldRefresh = DesktopAutoplay.queueNeedsRefresh(
-            enabled = DesktopAutoplay.enabled(partyState, autoplay),
-            repeatAll = repeatMode == DesktopRepeatMode.ALL,
-            currentIndex = liveQueue.index,
-            itemCount = liveQueue.songs.size,
-            loadInProgress = autoplayJob?.isActive == true,
-        )
-        // Only re-arm a seed that has already been attempted. The track-change effect above owns
-        // the initial load; this effect owns later local or server queue edits that expose a tail.
-        if (shouldRefresh && currentId != null && autoplaySeed == currentId) {
-            autoplayJob = null
-            autoplaySeed = null
-            loadAutoplaySongs()
-        }
+    LaunchedEffect(playbackEngine) {
+        combine(
+            liveQueueState.flow.map { it.songs.size to it.index },
+            DesktopListenTogether.state.map { it.queue.seq },
+        ) { queueMetrics, seq -> queueMetrics to seq }
+            .distinctUntilChanged()
+            .collect { (queueMetrics, _) ->
+                val currentId = selectedSongState.flow.value?.videoId
+                val party = DesktopListenTogether.state.value
+                val shouldRefresh = DesktopAutoplay.queueNeedsRefresh(
+                    enabled = DesktopAutoplay.enabled(party, autoplayState.flow.value),
+                    repeatAll = repeatModeState.flow.value == DesktopRepeatMode.ALL,
+                    currentIndex = queueMetrics.second,
+                    itemCount = queueMetrics.first,
+                    loadInProgress = autoplayJob?.isActive == true,
+                )
+                // Only re-arm a seed that has already been attempted. The track-change effect above owns
+                // the initial load; this effect owns later local or server queue edits that expose a tail.
+                if (shouldRefresh && currentId != null && autoplaySeed == currentId) {
+                    autoplayJob = null
+                    autoplaySeed = null
+                    loadAutoplaySongs()
+                }
+            }
     }
     LaunchedEffect(Unit) {
         while (currentCoroutineContext().isActive) {
@@ -2052,7 +2214,15 @@ fun BitChordDesktopApp() {
 
     // The shared player reads the playhead off this one object, and only where it
     // draws it — see PlaybackPosition — so a tick never recomposes the player.
-    val playerPosition = remember { PlaybackPosition() }
+    val playerPosition = remember {
+        PlaybackPosition().apply {
+            if (startupResume.song != null) {
+                report(startupResume.positionMs, 0L)
+                seeks = 1
+                advancing = false
+            }
+        }
+    }
     LaunchedEffect(playbackEngine) {
         playbackEngine.state.collect {
             // The audio thread's own timestamp, not this collector's: it runs on the UI thread and
@@ -2062,75 +2232,149 @@ fun BitChordDesktopApp() {
             playerPosition.advancing = !it.awaitingAudio
         }
     }
+    DisposableEffect(resumeStore) {
+        val shutdownHook = Thread(
+            {
+                runCatching {
+                    latestResumeRef.get()?.let { resumeStore.save(it, flushToDisk = true) }
+                }
+            },
+            "LuminaChord-Resume-Shutdown",
+        )
+        runCatching { Runtime.getRuntime().addShutdownHook(shutdownHook) }
+        onDispose {
+            runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+            runCatching {
+                latestResumeRef.get()?.let { resumeStore.save(it, flushToDisk = true) }
+            }
+        }
+    }
+    LaunchedEffect(playbackEngine, resumeStore) {
+        var lastSavedSongId: String? = startupResume.song?.videoId
+        var lastSavedDurationMs: Long = startupResume.durationMs
+        var lastSavedPosMs: Long = startupResume.positionMs
+        var lastSavedSeeks: Int = playbackEngine.state.value.seeks
+        var wasPlaying: Boolean = playbackEngine.state.value.isPlaying
+        var lastSavedAtMs: Long = System.currentTimeMillis()
+        combine(
+            playbackEngine.state,
+            selectedSongState.flow,
+        ) { pb, sel -> pb to sel }.collect { (pb, sel) ->
+            if (isMobileOutputSelected()) return@collect
+            val song = pb.song ?: sel ?: return@collect
+            val dur = pb.durationMs.takeIf { it > 0L && pb.song?.videoId == song.videoId }
+                ?: song.durationMillis()
+            val pos = if (pb.song?.videoId == song.videoId) pb.positionMs else 0L
+            val normPos = DesktopPlaybackResume.normalizePosition(pos, dur)
+            val now = System.currentTimeMillis()
+            val snap = DesktopPlaybackResumeSnapshot(
+                song = song,
+                positionMs = normPos,
+                durationMs = dur,
+                updatedAtMs = now,
+            )
+            latestResumeRef.set(snap)
+            val trackChanged = song.videoId != lastSavedSongId
+            val durationSettled = lastSavedDurationMs <= 0L && dur > 0L
+            val playingToggled = wasPlaying != pb.isPlaying
+            val sought = pb.seeks != lastSavedSeeks
+            val periodicTick = pb.isPlaying && (
+                now - lastSavedAtMs >= 3_000L || kotlin.math.abs(normPos - lastSavedPosMs) >= 3_000L
+                )
+            if (trackChanged || durationSettled || playingToggled || sought || periodicTick) {
+                withContext(Dispatchers.IO) {
+                    resumeStore.save(snap, flushToDisk = true)
+                }
+                lastSavedSongId = song.videoId
+                lastSavedDurationMs = dur
+                lastSavedPosMs = normPos
+                lastSavedSeeks = pb.seeks
+                wasPlaying = pb.isPlaying
+                lastSavedAtMs = now
+            }
+        }
+    }
 
     val syncClients by DesktopMobileSyncServer.connectedClients.collectAsState()
     val syncActiveOutput by DesktopMobileSyncServer.activeAudioOutput.collectAsState()
     val syncMobileSession by DesktopMobileSyncServer.mobileSession.collectAsState()
-    val mobileRemoteActive = syncActiveOutput == "mobile" && syncClients.isNotEmpty()
-    val mobileRemoteSong = remember(mobileRemoteActive, syncMobileSession, localSongs) {
-        if (!mobileRemoteActive) {
-            null
-        } else {
-            syncMobileSession?.let { mob ->
-                val mappedQueue = mob.songs.map { it.toResolvedMobileSong(localSongs) }
-                val queuedCurrent = mappedQueue.getOrNull(mob.queueIndex)
-                when {
-                    mob.title.isNotBlank() -> Song(
-                        videoId = mob.videoId.ifBlank { queuedCurrent?.videoId ?: "remote:${mob.title}|${mob.artist}" },
-                        title = mob.title,
-                        artist = mob.artist,
-                        thumbnailUrl = mob.thumbnailUrl ?: queuedCurrent?.thumbnailUrl,
-                        durationText = queuedCurrent?.durationText,
-                        albumName = mob.album ?: queuedCurrent?.albumName,
-                        localPath = queuedCurrent?.localPath,
-                        isVideo = queuedCurrent?.isVideo ?: false,
-                    )
-                    else -> queuedCurrent
+    val effectivePlaybackFlow = remember(playbackEngine) {
+        combine(
+            combine(
+                playbackEngine.state,
+                selectedSongState.flow,
+                DesktopMobileSyncServer.activeAudioOutput,
+            ) { pb, song, out -> Triple(pb, song, out) },
+            combine(
+                DesktopMobileSyncServer.connectedClients,
+                DesktopMobileSyncServer.mobileSession,
+                localSongsState.flow,
+            ) { clients, mob, local -> Triple(clients, mob, local) },
+        ) { (pb, song, out), (clients, mob, local) ->
+            resolveEffectivePlayback(
+                playback = pb,
+                selectedSong = song,
+                syncActiveOutput = out,
+                syncClients = clients,
+                syncMobileSession = mob,
+                localSongs = local,
+            )
+        }.stateIn(
+            scope = scope,
+            started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+            initialValue = resolveEffectivePlayback(
+                playback = playbackEngine.state.value,
+                selectedSong = selectedSongState.flow.value,
+                syncActiveOutput = DesktopMobileSyncServer.activeAudioOutput.value,
+                syncClients = DesktopMobileSyncServer.connectedClients.value,
+                syncMobileSession = DesktopMobileSyncServer.mobileSession.value,
+                localSongs = localSongsState.flow.value,
+            ),
+        )
+    }
+    val effectivePlayback by effectivePlaybackFlow.collectAsState()
+    val mobileRemoteSong = effectivePlayback.mobileRemoteSong
+    val isMobileOutput = effectivePlayback.isMobileOutput
+    val mobilePlayerPosition = remember { PlaybackPosition() }
+    val lastMobileSeekSentAtMs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
+    LaunchedEffect(mobilePlayerPosition, effectivePlaybackFlow) {
+        var lastMobilePosTrackKey: String? = null
+        effectivePlaybackFlow
+            .map { it.isMobileOutput to it.mobilePosKey }
+            .distinctUntilChanged()
+            .collect { (mobileOut, _) ->
+                val mob = effectivePlaybackFlow.value.mobileSession ?: return@collect
+                if (!mobileOut) return@collect
+                val trackKey = "${mob.videoId}|${mob.title}|${mob.artist}"
+                val inSeekGrace = (System.currentTimeMillis() - lastMobileSeekSentAtMs.get()) < 900L
+                val elapsedSinceRx = (System.currentTimeMillis() - mob.receivedAtMs).coerceIn(0L, 1_500L)
+                val estimated = if (mob.isPlaying) {
+                    val raw = mob.positionMs + elapsedSinceRx
+                    if (mob.durationMs > 0L) raw.coerceAtMost(mob.durationMs) else raw
+                } else {
+                    mob.positionMs
+                }.coerceAtLeast(0L)
+                if (!inSeekGrace) {
+                    val prevPos = mobilePlayerPosition.positionMs
+                    if (trackKey != lastMobilePosTrackKey || kotlin.math.abs(estimated - prevPos) > 1600L) {
+                        mobilePlayerPosition.seeks++
+                    }
+                    lastMobilePosTrackKey = trackKey
+                    val sampledNanos = if (mob.isPlaying) {
+                        System.nanoTime() - (elapsedSinceRx * 1_000_000L)
+                    } else {
+                        System.nanoTime()
+                    }
+                    mobilePlayerPosition.advancing = mob.isPlaying
+                    mobilePlayerPosition.report(estimated, sampledAtNanos = sampledNanos)
                 }
             }
-        }
-    }
-    val isMobileOutput = mobileRemoteActive && mobileRemoteSong != null
-    val mobilePlayerPosition = remember { PlaybackPosition() }
-    var lastMobileSeekSentAtMs by remember { mutableStateOf(0L) }
-    var lastMobilePosTrackKey by remember { mutableStateOf<String?>(null) }
-    val mobilePosKey = syncMobileSession?.let { "${it.videoId}|${it.positionMs}|${it.isPlaying}|${it.receivedAtMs}" }
-    LaunchedEffect(isMobileOutput, mobilePosKey) {
-        val mob = syncMobileSession ?: return@LaunchedEffect
-        if (!isMobileOutput) return@LaunchedEffect
-        val trackKey = "${mob.videoId}|${mob.title}|${mob.artist}"
-        val inSeekGrace = (System.currentTimeMillis() - lastMobileSeekSentAtMs) < 900L
-        val elapsedSinceRx = (System.currentTimeMillis() - mob.receivedAtMs).coerceIn(0L, 1_500L)
-        val estimated = if (mob.isPlaying) {
-            val raw = mob.positionMs + elapsedSinceRx
-            if (mob.durationMs > 0L) raw.coerceAtMost(mob.durationMs) else raw
-        } else {
-            mob.positionMs
-        }.coerceAtLeast(0L)
-        if (!inSeekGrace) {
-            val prevPos = mobilePlayerPosition.positionMs
-            if (trackKey != lastMobilePosTrackKey || kotlin.math.abs(estimated - prevPos) > 1600L) {
-                mobilePlayerPosition.seeks++
-            }
-            lastMobilePosTrackKey = trackKey
-            val sampledNanos = if (mob.isPlaying) {
-                System.nanoTime() - (elapsedSinceRx * 1_000_000L)
-            } else {
-                System.nanoTime()
-            }
-            mobilePlayerPosition.advancing = mob.isPlaying
-            mobilePlayerPosition.report(estimated, sampledAtNanos = sampledNanos)
-        }
     }
 
-    val effectiveSelectedSong = if (isMobileOutput) mobileRemoteSong else selectedSong
-    val effectiveIsPlaying = if (isMobileOutput) (syncMobileSession?.isPlaying == true) else playback.isPlaying
+    val effectiveSelectedSong = effectivePlayback.effectiveSelectedSong
+    val effectiveIsPlaying = effectivePlayback.effectiveIsPlaying
     val effectiveIsLoading = if (isMobileOutput) false else playback.isLoading
-    val effectiveDurationMs = if (isMobileOutput) {
-        syncMobileSession?.durationMs?.takeIf { it > 0L } ?: mobileRemoteSong?.durationMillis() ?: 0L
-    } else {
-        playback.durationMs
-    }
+    val effectiveDurationMs = effectivePlayback.effectiveDurationMs
     val effectivePosition = if (isMobileOutput) mobilePlayerPosition else playerPosition
     val effectiveQueueSongs = remember(isMobileOutput, syncMobileSession, localSongs, liveQueue.songs) {
         if (!isMobileOutput) {
@@ -2160,85 +2404,148 @@ fun BitChordDesktopApp() {
     val effectiveVolume = if (isMobileOutput) (syncMobileSession?.volume?.coerceIn(0f, 1f) ?: volume) else volume
 
     // Lyrics and motion artwork follow whatever is *playing*, whether locally on Desktop or remotely on Android.
-    var lyrics by remember { mutableStateOf<DesktopLyrics?>(null) }
+    val lyricsState = remember { ReactiveState<DesktopLyrics?>(null) }
+    var lyrics by lyricsState
     // The provider picked for this track in the player's lyrics drawer, if any.
-    var lyricsOnly by remember(effectiveSelectedSong?.videoId) { mutableStateOf<String?>(null) }
+    val lyricsOnlyState = remember { ReactiveState<String?>(null) }
+    var lyricsOnly by lyricsOnlyState
     // A title and artist typed into the song menu's lyrics search, overriding the
     // track's own credits for the lookup — for a cover or a mislabelled upload.
-    var lyricsQuery by remember(effectiveSelectedSong?.videoId) { mutableStateOf<Pair<String, String>?>(null) }
+    val lyricsQueryState = remember { ReactiveState<Pair<String, String>?>(null) }
+    var lyricsQuery by lyricsQueryState
     // Bumped on every search so re-running the same query still refetches.
-    var lyricsSearchTick by remember(effectiveSelectedSong?.videoId) { mutableStateOf(0) }
-    val lyricsProviderResults = remember(effectiveSelectedSong?.videoId) {
-        mutableStateOf<Map<LyricsSource, LyricsProviderState>>(emptyMap())
+    val lyricsSearchTickState = remember { ReactiveState(0) }
+    var lyricsSearchTick by lyricsSearchTickState
+    val lyricsProviderResults = remember {
+        ReactiveState<Map<LyricsSource, LyricsProviderState>>(emptyMap())
     }
-    var lyricsLoading by remember { mutableStateOf(false) }
-    var lyricsError by remember { mutableStateOf<String?>(null) }
+    val lyricsLoadingState = remember { ReactiveState(false) }
+    var lyricsLoading by lyricsLoadingState
+    val lyricsErrorState = remember { ReactiveState<String?>(null) }
+    var lyricsError by lyricsErrorState
     var canvas by remember { mutableStateOf<DesktopCanvasArtwork?>(null) }
+    val lyricsLengthMsState = remember { ReactiveState(0L) }
+    var lyricsLengthMs by lyricsLengthMsState
 
-    var lyricsLengthMs by remember(effectiveSelectedSong?.videoId) { mutableStateOf(0L) }
-    val playingLengthMs = if (isMobileOutput) {
-        effectiveDurationMs
-    } else {
-        playback.durationMs.takeIf { playback.song?.videoId == selectedSong?.videoId } ?: 0L
+    LaunchedEffect(effectivePlaybackFlow) {
+        var lastVideoId: String? = null
+        var initialized = false
+        effectivePlaybackFlow.collect { eff ->
+            val videoId = eff.effectiveSelectedSong?.videoId
+            if (!initialized || videoId != lastVideoId) {
+                initialized = true
+                lastVideoId = videoId
+                lyrics = null
+                lyricsError = null
+                lyricsOnly = null
+                lyricsQuery = null
+                lyricsSearchTick = 0
+                lyricsProviderResults.value = emptyMap()
+                lyricsLengthMs = eff.playingLengthMs.coerceAtLeast(0L)
+                DesktopPlayerSettings.setLyricsOffsetMs(0)
+            } else if (lyricsLengthMsState.flow.value <= 0L && eff.playingLengthMs > 0L) {
+                lyricsLengthMs = eff.playingLengthMs
+            }
+        }
     }
-    LaunchedEffect(effectiveSelectedSong?.videoId, playingLengthMs > 0L) {
-        if (lyricsLengthMs <= 0L && playingLengthMs > 0L) lyricsLengthMs = playingLengthMs
-    }
 
-    val mobHasRemoteLyrics = isMobileOutput && syncMobileSession?.lyrics?.let {
-        (it.videoId.isBlank() || it.videoId == effectiveSelectedSong?.videoId) && it.lines.isNotEmpty()
-    } == true
-
-    LaunchedEffect(
-        effectiveSelectedSong?.videoId,
-        lyricsLengthMs,
-        syncedLyrics,
-        prioritizeSyllables,
-        lyricsOn,
-        lyricsOrder,
-        lyricsOnly,
-        lyricsQuery,
-        lyricsSearchTick,
-        mobHasRemoteLyrics,
-    ) {
-        val current = effectiveSelectedSong
-        lyrics = null
-        lyricsError = null
-        if (current == null) {
-            lyricsLoading = false
-            return@LaunchedEffect
-        }
-        if (!syncedLyrics) {
-            lyricsError = "Synced lyrics are switched off"
-            lyricsLoading = false
-            return@LaunchedEffect
-        }
-        if (mobHasRemoteLyrics && lyricsOnly == null && lyricsQuery == null) {
-            lyricsLoading = false
-            return@LaunchedEffect
-        }
-        val length = lyricsLengthMs.takeIf { it > 0L } ?: current.durationMillis()
-        if (length <= 0L) {
-            lyricsLoading = true
-            return@LaunchedEffect
-        }
-        lyricsLoading = true
-        val probe = lyricsQuery?.let { (title, artist) -> current.copy(title = title, artist = artist) } ?: current
-        DesktopLyricsClient.lookup(
-            probe,
-            length,
-            only = lyricsOnly,
-            onSourceResult = { source, found ->
-                scope.launch {
-                    lyricsProviderResults.value += source to
-                        if (found) LyricsProviderState.FOUND else LyricsProviderState.NOT_FOUND
-                }
-            },
-        ).fold(
-            onSuccess = { lyrics = it },
-            onFailure = { lyricsError = it.message ?: "Lyrics unavailable" },
+    LaunchedEffect(effectivePlaybackFlow) {
+        data class LyricsLookupKey(
+            val videoId: String?,
+            val lengthMs: Long,
+            val synced: Boolean,
+            val prioritizeSyllables: Boolean,
+            val enabledSources: Set<String>,
+            val sourceOrder: List<String>,
+            val only: String?,
+            val query: Pair<String, String>?,
+            val searchTick: Int,
+            val mobHasRemoteLyrics: Boolean,
         )
-        lyricsLoading = false
+
+        combine(
+            combine(
+                effectivePlaybackFlow.map { it.effectiveSelectedSong?.videoId to it.mobHasRemoteLyrics },
+                lyricsLengthMsState.flow,
+                syncedLyricsState.flow,
+                prioritizeSyllablesState.flow,
+            ) { songMob, lenMs, synced, syllables ->
+                Pair(songMob, Triple(lenMs, synced, syllables))
+            },
+            combine(
+                lyricsOnState.flow,
+                lyricsOrderState.flow,
+                lyricsOnlyState.flow,
+                lyricsQueryState.flow,
+                lyricsSearchTickState.flow,
+            ) { on, order, only, q, tick ->
+                Pair(Pair(on, order), Triple(only, q, tick))
+            },
+        ) { left, right ->
+            val (songMob, lyrFlags) = left
+            val (onOrder, searchOverrides) = right
+            LyricsLookupKey(
+                videoId = songMob.first,
+                lengthMs = lyrFlags.first,
+                synced = lyrFlags.second,
+                prioritizeSyllables = lyrFlags.third,
+                enabledSources = onOrder.first,
+                sourceOrder = onOrder.second,
+                only = searchOverrides.first,
+                query = searchOverrides.second,
+                searchTick = searchOverrides.third,
+                mobHasRemoteLyrics = songMob.second,
+            )
+        }
+            .distinctUntilChanged()
+            .collectLatest { key ->
+                val current = effectivePlaybackFlow.value.effectiveSelectedSong
+                lyrics = null
+                lyricsError = null
+                if (current == null || current.videoId != key.videoId) {
+                    lyricsLoading = false
+                    return@collectLatest
+                }
+                if (!key.synced) {
+                    lyricsError = "Synced lyrics are switched off"
+                    lyricsLoading = false
+                    return@collectLatest
+                }
+                if (key.mobHasRemoteLyrics && key.only == null && key.query == null) {
+                    lyricsLoading = false
+                    return@collectLatest
+                }
+                val length = key.lengthMs.takeIf { it > 0L } ?: current.durationMillis()
+                if (length <= 0L) {
+                    lyricsLoading = true
+                    return@collectLatest
+                }
+                lyricsLoading = true
+                val probe = key.query?.let { (title, artist) -> current.copy(title = title, artist = artist) } ?: current
+                val result = DesktopLyricsClient.lookup(
+                    probe,
+                    length,
+                    only = key.only,
+                    onSourceResult = { source, found ->
+                        scope.launch {
+                            if (effectivePlaybackFlow.value.effectiveSelectedSong?.videoId == current.videoId) {
+                                lyricsProviderResults.value += source to
+                                    if (found) LyricsProviderState.FOUND else LyricsProviderState.NOT_FOUND
+                            }
+                        }
+                    },
+                )
+                if (!currentCoroutineContext().isActive ||
+                    effectivePlaybackFlow.value.effectiveSelectedSong?.videoId != current.videoId
+                ) {
+                    return@collectLatest
+                }
+                result.fold(
+                    onSuccess = { lyrics = it },
+                    onFailure = { lyricsError = it.message ?: "Lyrics unavailable" },
+                )
+                lyricsLoading = false
+            }
     }
 
     fun searchLyrics(title: String, artist: String) {
@@ -2247,9 +2554,6 @@ fun BitChordDesktopApp() {
     }
 
     val lyricsOffsetMs by DesktopPlayerSettings.lyricsOffsetMs.collectAsState()
-    LaunchedEffect(effectiveSelectedSong?.videoId) {
-        DesktopPlayerSettings.setLyricsOffsetMs(0)
-    }
 
     LaunchedEffect(effectiveSelectedSong?.videoId, animatedCanvas) {
         val current = effectiveSelectedSong
@@ -2261,30 +2565,48 @@ fun BitChordDesktopApp() {
         canvas = withContext(Dispatchers.IO) { DesktopCanvasClient.lookup(current) }
     }
 
-    LaunchedEffect(
-        playback.song?.videoId,
-        playback.isPlaying,
-        playback.durationMs,
-        playback.volume,
-        playback.error,
-        shuffle,
-        repeatMode,
-        playbackSpeed,
-    ) {
-        mprisController.update(
-            playback = playback,
-            shuffle = shuffle,
-            loopStatus = when (repeatMode) {
-                DesktopRepeatMode.OFF -> "None"
-                DesktopRepeatMode.ALL -> "Playlist"
-                DesktopRepeatMode.ONE -> "Track"
-            },
-            rate = playbackSpeed.toDouble(),
-        )
+    LaunchedEffect(mprisController, playbackEngine) {
+        combine(
+            playbackEngine.state,
+            shuffleState.flow,
+            repeatModeState.flow,
+            playbackSpeedState.flow,
+        ) { pb, shuf, rep, spd ->
+            Pair(pb, Triple(shuf, rep, spd))
+        }
+            .distinctUntilChanged { a, b ->
+                a.first.song?.videoId == b.first.song?.videoId &&
+                    a.first.isPlaying == b.first.isPlaying &&
+                    a.first.durationMs == b.first.durationMs &&
+                    a.first.volume == b.first.volume &&
+                    a.first.error == b.first.error &&
+                    a.second == b.second
+            }
+            .collect { (pb, controls) ->
+                val (shuf, rep, spd) = controls
+                mprisController.update(
+                    playback = pb,
+                    shuffle = shuf,
+                    loopStatus = when (rep) {
+                        DesktopRepeatMode.OFF -> "None"
+                        DesktopRepeatMode.ALL -> "Playlist"
+                        DesktopRepeatMode.ONE -> "Track"
+                    },
+                    rate = spd.toDouble(),
+                )
+            }
     }
-    LaunchedEffect(playback.song?.videoId, playback.isPlaying, playback.durationMs) {
-        DesktopScrobbling.onPlaybackStateChanged(playback)
-        DesktopWindowsMedia.publish(playback)
+    LaunchedEffect(playbackEngine) {
+        playbackEngine.state
+            .distinctUntilChanged { a, b ->
+                a.song?.videoId == b.song?.videoId &&
+                    a.isPlaying == b.isPlaying &&
+                    a.durationMs == b.durationMs
+            }
+            .collect { pb ->
+                DesktopScrobbling.onPlaybackStateChanged(pb)
+                DesktopWindowsMedia.publish(pb)
+            }
     }
     // Refetched on opening the page rather than cached for the session: the
     // point of it is that something played elsewhere shows up here.
@@ -2303,49 +2625,82 @@ fun BitChordDesktopApp() {
     }
     // Keyed on the same things, plus the rate: Discord counts the bar down on
     // its own clock, so only a change to what it was told is worth another push.
-    LaunchedEffect(playback.song?.videoId, playback.isPlaying, playback.durationMs, playbackSpeed, playback.streamFormat) {
-        DesktopDiscordRpc.onPlaybackStateChanged(playback, playbackSpeed)
+    LaunchedEffect(playbackEngine) {
+        combine(
+            playbackEngine.state,
+            playbackSpeedState.flow,
+        ) { pb, spd -> pb to spd }
+            .distinctUntilChanged { a, b ->
+                a.first.song?.videoId == b.first.song?.videoId &&
+                    a.first.isPlaying == b.first.isPlaying &&
+                    a.first.durationMs == b.first.durationMs &&
+                    a.first.streamFormat == b.first.streamFormat &&
+                    a.second == b.second
+            }
+            .collect { (pb, spd) ->
+                DesktopDiscordRpc.onPlaybackStateChanged(pb, spd)
+            }
     }
     // The account's own history on YouTube Music, which is what the home feed is built out of.
-    DisposableEffect(playback.song?.videoId) {
-        val previous = playbackEngine.state.value.positionMs / 1_000
-        onDispose { DesktopPlaybackTracker.onTrackChanged(previous) }
-    }
-    LaunchedEffect(playback.song?.videoId, playback.isPlaying) {
-        val songId = playback.song?.videoId ?: return@LaunchedEffect
-        if (!playback.isPlaying) return@LaunchedEffect
-        DesktopPlaybackTracker.onPlaying(songId)
-        while (currentCoroutineContext().isActive) {
-            delay(HISTORY_SAMPLE_MS)
-            val snapshot = playbackEngine.state.value
-            if (snapshot.song?.videoId != songId) break
-            DesktopPlaybackTracker.onProgress(songId, snapshot.positionMs / 1_000)
-        }
-    }
-    LaunchedEffect(playback.song?.videoId, playback.isPlaying) {
-        val songId = playback.song?.videoId ?: return@LaunchedEffect
-        if (!playback.isPlaying) return@LaunchedEffect
-        var previousPosition = playback.positionMs
-        var countedAsPlay = songId in statsCountedSongs
-        while (currentCoroutineContext().isActive) {
-            delay(STATS_SAMPLE_MS)
-            val snapshot = playbackEngine.state.value
-            if (!snapshot.isPlaying || snapshot.song?.videoId != songId) break
-            val position = snapshot.positionMs
-            val delta = (position - previousPosition).takeIf { it in 1L..STATS_MAX_DELTA_MS } ?: 0L
-            if (delta > 0L) {
-                val threshold = snapshot.durationMs.takeIf { it > 0L }?.let { minOf(it / 2L, SCROBBLE_THRESHOLD_MS) }
-                    ?: SCROBBLE_THRESHOLD_MS
-                val reachedThreshold = !countedAsPlay && position >= threshold
-                DesktopListeningStats.record(snapshot.song, delta, reachedThreshold)
-                if (reachedThreshold) {
-                    countedAsPlay = true
-                    statsCountedSongs = statsCountedSongs + songId
+    LaunchedEffect(playbackEngine) {
+        var lastSongId: String? = null
+        var lastTrackedSeconds = 0L
+        playbackEngine.state.collect { pb ->
+            val currentId = pb.song?.videoId
+            if (currentId != lastSongId) {
+                if (lastSongId != null) {
+                    DesktopPlaybackTracker.onTrackChanged(lastTrackedSeconds)
                 }
-                statsRevision++
+                lastSongId = currentId
+                lastTrackedSeconds = pb.positionMs / 1_000
+            } else if (pb.isPlaying) {
+                lastTrackedSeconds = pb.positionMs / 1_000
             }
-            previousPosition = position
         }
+    }
+    LaunchedEffect(playbackEngine) {
+        playbackEngine.state
+            .map { it.song?.videoId to it.isPlaying }
+            .distinctUntilChanged()
+            .collectLatest { (songId, isPlaying) ->
+                if (songId == null || !isPlaying) return@collectLatest
+                DesktopPlaybackTracker.onPlaying(songId)
+                while (currentCoroutineContext().isActive) {
+                    delay(HISTORY_SAMPLE_MS)
+                    val snapshot = playbackEngine.state.value
+                    if (snapshot.song?.videoId != songId) break
+                    DesktopPlaybackTracker.onProgress(songId, snapshot.positionMs / 1_000)
+                }
+            }
+    }
+    LaunchedEffect(playbackEngine) {
+        playbackEngine.state
+            .map { it.song?.videoId to it.isPlaying }
+            .distinctUntilChanged()
+            .collectLatest { (songId, isPlaying) ->
+                if (songId == null || !isPlaying) return@collectLatest
+                var previousPosition = playbackEngine.state.value.positionMs
+                var countedAsPlay = songId in statsCountedSongsState.flow.value
+                while (currentCoroutineContext().isActive) {
+                    delay(STATS_SAMPLE_MS)
+                    val snapshot = playbackEngine.state.value
+                    if (!snapshot.isPlaying || snapshot.song?.videoId != songId) break
+                    val position = snapshot.positionMs
+                    val delta = (position - previousPosition).takeIf { it in 1L..STATS_MAX_DELTA_MS } ?: 0L
+                    if (delta > 0L) {
+                        val threshold = snapshot.durationMs.takeIf { it > 0L }?.let { minOf(it / 2L, SCROBBLE_THRESHOLD_MS) }
+                            ?: SCROBBLE_THRESHOLD_MS
+                        val reachedThreshold = !countedAsPlay && position >= threshold
+                        DesktopListeningStats.record(snapshot.song, delta, reachedThreshold)
+                        if (reachedThreshold) {
+                            countedAsPlay = true
+                            statsCountedSongs = statsCountedSongsState.flow.value + songId
+                        }
+                        statsRevision = statsRevisionState.flow.value + 1
+                    }
+                    previousPosition = position
+                }
+            }
     }
     LaunchedEffect(statsRevision) {
         replaySummary = withContext(Dispatchers.IO) { DesktopListeningStats.summary(replayPeriod) }
@@ -2831,19 +3186,20 @@ fun BitChordDesktopApp() {
             onPlayPause = { if (selectedSong != null) togglePlayPauseFromUser() },
         )
     }
-    DisposableEffect(tray, trayIconEnabled) {
-        if (trayIconEnabled) tray.start()
+    val showTrayIcon = trayIconEnabled || DesktopWindowVisibility.startedInBackground
+    DisposableEffect(tray, showTrayIcon) {
+        if (showTrayIcon) tray.start()
         onDispose { tray.stop() }
     }
     // Deliberately not a key on the effect above.
-    DisposableEffect(trayIconEnabled, closeToTray) {
+    DisposableEffect(showTrayIcon, closeToTray) {
         // The listener's choice, with the tray as its precondition: hiding with no tray to come
         // back from leaves an audible process and no window.
-        DesktopWindowVisibility.keepRunningWhenClosed = trayIconEnabled && closeToTray
+        DesktopWindowVisibility.keepRunningWhenClosed = showTrayIcon && (closeToTray || DesktopWindowVisibility.startedInBackground)
         onDispose { DesktopWindowVisibility.keepRunningWhenClosed = false }
     }
-    LaunchedEffect(tray, trayIconEnabled) {
-        if (!trayIconEnabled) return@LaunchedEffect
+    LaunchedEffect(tray, showTrayIcon) {
+        if (!showTrayIcon) return@LaunchedEffect
         // The logo travels to the tray as pixels: a themed icon name would be whatever the user's
         // theme draws for a generic music player.
         runCatching { Res.readBytes("drawable/logo.svg") }.onSuccess(tray::setIcon)
@@ -2862,6 +3218,13 @@ fun BitChordDesktopApp() {
                 openSettings()
             },
             onQuit = {
+                // Flush the latest playhead synchronously before tearing down audio & native bridges.
+                runCatching {
+                    captureDesktopResumeSnapshot()?.let {
+                        latestResumeRef.set(it)
+                        resumeStore.save(it, flushToDisk = true)
+                    }
+                }
                 // Native work first: the audio thread and the media controls are inside FFmpeg,
                 // WASAPI and WinRT, and exitProcess would unload those libraries under them.
                 EdgeDropManager.shutdown()
@@ -2871,10 +3234,17 @@ fun BitChordDesktopApp() {
             },
         )
     }
-    LaunchedEffect(selectedSong, playback.isPlaying) {
-        val title = selectedSong?.let { "${it.title} — ${it.artist}" }
-        tray.update(title = title, isPlaying = playback.isPlaying)
-        DesktopTrayMenu.publish(title = title, playing = playback.isPlaying)
+    LaunchedEffect(tray, playbackEngine) {
+        combine(
+            selectedSongState.flow,
+            playbackEngine.state.map { it.isPlaying },
+        ) { song, playing -> song to playing }
+            .distinctUntilChanged()
+            .collect { (song, playing) ->
+                val title = song?.let { "${it.title} — ${it.artist}" }
+                tray.update(title = title, isPlaying = playing)
+                DesktopTrayMenu.publish(title = title, playing = playing)
+            }
     }
 
     LaunchedEffect(Unit) {
@@ -3533,23 +3903,21 @@ fun BitChordDesktopApp() {
     }
 
     // What the player and the lyrics column beside the page both read, worked out once for the two.
-    val remoteLyricsSnap = syncMobileSession?.lyrics?.takeIf {
-        isMobileOutput &&
-            lyricsOnly == null &&
-            lyricsQuery == null &&
-            (it.videoId.isBlank() || it.videoId == effectiveSelectedSong?.videoId)
+    val providerResultsSnapshot = lyricsProviderResults.composeState.value
+    val remoteLyricsSnap = effectivePlayback.remoteLyricsSnap?.takeIf {
+        lyricsOnly == null && lyricsQuery == null
     }
     val sharedLyrics = remoteLyricsSnap?.lines?.takeIf { it.isNotEmpty() } ?: lyrics?.lines
     val effectiveLyricsLabel = remoteLyricsSnap?.takeIf { it.lines.isNotEmpty() }?.source ?: lyrics?.source
     val sharedLyricsSource = remember(effectiveLyricsLabel) { effectiveLyricsLabel?.let(::lyricsSourceNamed) }
     val sharedLyricsUnavailable = !lyricsLoading && !(remoteLyricsSnap?.loading == true) && sharedLyrics.isNullOrEmpty()
-    val providerStates = remember(lyricsOrder, lyricsOn, sharedLyricsSource, lyricsLoading) {
+    val providerStates = remember(lyricsOrder, lyricsOn, sharedLyricsSource, lyricsLoading, providerResultsSnapshot) {
         DesktopLyricsClient.enabledSources(lyricsOrder, lyricsOn)
             .mapNotNull(::lyricsSourceNamed)
             .associateWith { source ->
                 when {
                     source == sharedLyricsSource -> LyricsProviderState.FOUND
-                    lyricsProviderResults.value[source] != null -> lyricsProviderResults.value.getValue(source)
+                    providerResultsSnapshot[source] != null -> providerResultsSnapshot.getValue(source)
                     lyricsLoading -> LyricsProviderState.FETCHING
                     else -> LyricsProviderState.NOT_FETCHED
                 }
@@ -3562,7 +3930,7 @@ fun BitChordDesktopApp() {
         lyricsOnly,
         lyricsLoading,
         effectiveLyricsLabel,
-        lyricsProviderResults.value,
+        providerResultsSnapshot,
     ) {
         val currentLabel = effectiveLyricsLabel
         val asked = lyricsOnly?.let { listOf(it) } ?: DesktopLyricsClient.enabledSources(lyricsOrder, lyricsOn)
@@ -3570,7 +3938,7 @@ fun BitChordDesktopApp() {
             val source = lyricsSourceNamed(label)
             val state = when {
                 label == currentLabel -> LyricsProviderState.FOUND
-                source != null && lyricsProviderResults.value[source] != null -> lyricsProviderResults.value.getValue(source)
+                source != null && providerResultsSnapshot[source] != null -> providerResultsSnapshot.getValue(source)
                 lyricsLoading && label in asked -> LyricsProviderState.FETCHING
                 else -> LyricsProviderState.NOT_FETCHED
             }
@@ -3580,7 +3948,7 @@ fun BitChordDesktopApp() {
 
     // The queue's edits, for the player's queue and the queue column alike.
     fun removeFromQueue(at: Int) {
-        if (isMobileOutput) {
+        if (isMobileRemoteControlActive()) {
             DesktopMobileSyncServer.sendCommandToMobile("remove_queue", index = at, value = at.toString())
             return
         }
@@ -3594,7 +3962,7 @@ fun BitChordDesktopApp() {
     }
 
     fun moveInQueue(from: Int, to: Int) {
-        if (isMobileOutput) {
+        if (isMobileRemoteControlActive()) {
             DesktopMobileSyncServer.sendCommandToMobile("move_queue", from = from, to = to)
             return
         }
@@ -3610,7 +3978,7 @@ fun BitChordDesktopApp() {
     // Clears what the listener queued by hand, as the phone's Clear does; the album and AutoPlay
     // stay where they are.
     fun clearQueue() {
-        if (isMobileOutput) {
+        if (isMobileRemoteControlActive()) {
             DesktopMobileSyncServer.sendCommandToMobile("clear_queue")
             return
         }
@@ -3623,17 +3991,18 @@ fun BitChordDesktopApp() {
     }
 
     fun seekPlayer(target: Long) {
-        if (isMobileOutput) {
-            val dur = effectiveDurationMs
+        val eff = effectivePlaybackFlow.value
+        if (eff.isMobileOutput) {
+            val dur = eff.effectiveDurationMs
             val clamped = if (dur > 0) target.coerceIn(0L, dur) else target.coerceAtLeast(0L)
-            lastMobileSeekSentAtMs = System.currentTimeMillis()
+            lastMobileSeekSentAtMs.set(System.currentTimeMillis())
             mobilePlayerPosition.seeks++
             mobilePlayerPosition.report(clamped)
             DesktopMobileSyncServer.sendCommandToMobile("seek", positionMs = clamped)
             return
         }
         if (DesktopListenTogether.state.value.controlsLocked) return
-        val duration = playback.durationMs
+        val duration = playbackEngine.state.value.durationMs
         playbackEngine.seekTo(
             if (duration > 0) target.coerceIn(0L, duration) else target.coerceAtLeast(0L),
         )
@@ -3648,9 +4017,13 @@ fun BitChordDesktopApp() {
         }
     }
 
-    SideEffect {
+    DisposableEffect(playbackEngine, effectivePlaybackFlow) {
         EdgeDropMusicBridge.callbacks = EdgeMusicCallbacks(
-            onTogglePlayPause = { if (effectiveSelectedSong != null) scope.launch { togglePlayPauseFromUser() } },
+            onTogglePlayPause = {
+                if (effectivePlaybackFlow.value.effectiveSelectedSong != null) {
+                    scope.launch { togglePlayPauseFromUser() }
+                }
+            },
             onNext = { scope.launch { playNext() } },
             onPrevious = { scope.launch { playPrevious() } },
             onSeek = { target -> scope.launch { seekPlayer(target) } },
@@ -3666,22 +4039,70 @@ fun BitChordDesktopApp() {
                 DesktopExternalLinks.open(url)
             },
         )
-        EdgeDropMusicBridge.publish(
-            EdgeMusicSnapshot(
-                song = effectiveSelectedSong,
-                isPlaying = effectiveIsPlaying,
-                durationMs = effectiveDurationMs,
-                position = effectivePosition,
-                isMobileOutput = isMobileOutput,
-                mobileDeviceName = syncClients.firstOrNull()?.deviceName,
-                isMobilePaired = syncClients.isNotEmpty(),
-                lyrics = sharedLyrics,
-                lyricsSource = sharedLyricsSource,
-                lyricsProviderStates = providerStates,
-                lyricsUnavailable = sharedLyricsUnavailable,
-                syncedLyricsEnabled = syncedLyrics,
-            ),
-        )
+        onDispose {}
+    }
+    remember(playbackEngine, effectivePlaybackFlow) {
+        if (EdgeDropMusicBridge.snapshot.value.song == null &&
+            effectivePlaybackFlow.value.effectiveSelectedSong != null
+        ) {
+            EdgeDropMusicBridge.publish(
+                buildEdgeMusicSnapshot(
+                    effective = effectivePlaybackFlow.value,
+                    playerPosition = playerPosition,
+                    mobilePlayerPosition = mobilePlayerPosition,
+                    lyrics = lyricsState.flow.value,
+                    lyricsLoading = lyricsLoadingState.flow.value,
+                    lyricsOrder = lyricsOrderState.flow.value,
+                    lyricsOn = lyricsOnState.flow.value,
+                    lyricsProviderResults = lyricsProviderResults.flow.value,
+                    syncedLyrics = syncedLyricsState.flow.value,
+                    lyricsOnly = lyricsOnlyState.flow.value,
+                    lyricsQuery = lyricsQueryState.flow.value,
+                ),
+            )
+        }
+        true
+    }
+    LaunchedEffect(effectivePlaybackFlow) {
+        combine(
+            combine(
+                effectivePlaybackFlow,
+                lyricsState.flow,
+                lyricsLoadingState.flow,
+                lyricsProviderResults.flow,
+            ) { eff, lyr, loading, results ->
+                Pair(Pair(eff, lyr), Pair(loading, results))
+            },
+            combine(
+                lyricsOrderState.flow,
+                lyricsOnState.flow,
+                syncedLyricsState.flow,
+                lyricsOnlyState.flow,
+                lyricsQueryState.flow,
+            ) { order, on, synced, only, query ->
+                Triple(Pair(order, on), synced, Pair(only, query))
+            },
+        ) { (effAndLyr, loadAndRes), (orderAndOn, synced, onlyAndQuery) ->
+            val (eff, lyr) = effAndLyr
+            val (loading, results) = loadAndRes
+            val (order, on) = orderAndOn
+            val (only, query) = onlyAndQuery
+            buildEdgeMusicSnapshot(
+                effective = eff,
+                playerPosition = playerPosition,
+                mobilePlayerPosition = mobilePlayerPosition,
+                lyrics = lyr,
+                lyricsLoading = loading,
+                lyricsOrder = order,
+                lyricsOn = on,
+                lyricsProviderResults = results,
+                syncedLyrics = synced,
+                lyricsOnly = only,
+                lyricsQuery = query,
+            )
+        }.collect { snapshot ->
+            EdgeDropMusicBridge.publish(snapshot)
+        }
     }
 
     class DesktopSyncSnapshotHolder {
@@ -3708,40 +4129,63 @@ fun BitChordDesktopApp() {
     }
 
     val syncHolder = remember { DesktopSyncSnapshotHolder() }
-    SideEffect {
-        syncHolder.song = selectedSong
-        syncHolder.trackLinks = trackLinks
-        syncHolder.queue = liveQueue
-        syncHolder.shuffle = shuffle
-        syncHolder.repeatMode = repeatMode
-        syncHolder.likedIds = likedIds
-        syncHolder.volume = volume
-        syncHolder.lyrics = lyrics
-        syncHolder.lyricsLoading = lyricsLoading
-        syncHolder.lyricsUnavailable = !lyricsLoading && lyrics?.lines.isNullOrEmpty()
-        syncHolder.localSongs = localSongs
+    LaunchedEffect(syncHolder) {
+        combine(
+            combine(
+                selectedSongState.flow,
+                trackLinksState.flow,
+                liveQueueState.flow,
+                shuffleState.flow,
+                repeatModeState.flow,
+            ) { song, links, q, shuf, rep ->
+                Triple(Triple(song, links, q), shuf, rep)
+            },
+            combine(
+                likedIdsState.flow,
+                volumeState.flow,
+                lyricsState.flow,
+                lyricsLoadingState.flow,
+                localSongsState.flow,
+            ) { liked, vol, lyr, lyrLoad, local ->
+                Triple(Triple(liked, vol, lyr), lyrLoad, local)
+            },
+        ) { (part1, shuf, rep), (part2, lyrLoad, local) ->
+            val (song, links, q) = part1
+            val (liked, vol, lyr) = part2
+            syncHolder.song = song
+            syncHolder.trackLinks = links
+            syncHolder.queue = q
+            syncHolder.shuffle = shuf
+            syncHolder.repeatMode = rep
+            syncHolder.likedIds = liked
+            syncHolder.volume = vol
+            syncHolder.lyrics = lyr
+            syncHolder.lyricsLoading = lyrLoad
+            syncHolder.lyricsUnavailable = !lyrLoad && lyr?.lines.isNullOrEmpty()
+            syncHolder.localSongs = local
 
-        if (syncHolder.lastQueueRef !== liveQueue ||
-            syncHolder.lastShuffle != shuffle ||
-            syncHolder.lastRepeatMode != repeatMode
-        ) {
-            syncHolder.lastQueueRef = liveQueue
-            syncHolder.lastShuffle = shuffle
-            syncHolder.lastRepeatMode = repeatMode
-            syncHolder.queueVersion++
-        }
-        val currentSongId = selectedSong?.videoId
-        if (syncHolder.lastLyricsRef !== lyrics ||
-            syncHolder.lastLyricsLoading != lyricsLoading ||
-            syncHolder.lastLyricsUnavailable != syncHolder.lyricsUnavailable ||
-            syncHolder.lastLyricsSongId != currentSongId
-        ) {
-            syncHolder.lastLyricsRef = lyrics
-            syncHolder.lastLyricsLoading = lyricsLoading
-            syncHolder.lastLyricsUnavailable = syncHolder.lyricsUnavailable
-            syncHolder.lastLyricsSongId = currentSongId
-            syncHolder.lyricsVersion++
-        }
+            if (syncHolder.lastQueueRef !== q ||
+                syncHolder.lastShuffle != shuf ||
+                syncHolder.lastRepeatMode != rep
+            ) {
+                syncHolder.lastQueueRef = q
+                syncHolder.lastShuffle = shuf
+                syncHolder.lastRepeatMode = rep
+                syncHolder.queueVersion++
+            }
+            val currentSongId = song?.videoId
+            if (syncHolder.lastLyricsRef !== lyr ||
+                syncHolder.lastLyricsLoading != lyrLoad ||
+                syncHolder.lastLyricsUnavailable != syncHolder.lyricsUnavailable ||
+                syncHolder.lastLyricsSongId != currentSongId
+            ) {
+                syncHolder.lastLyricsRef = lyr
+                syncHolder.lastLyricsLoading = lyrLoad
+                syncHolder.lastLyricsUnavailable = syncHolder.lyricsUnavailable
+                syncHolder.lastLyricsSongId = currentSongId
+                syncHolder.lyricsVersion++
+            }
+        }.collect {}
     }
 
     fun SyncedSongDto.toDesktopRemoteSong(): Song = toResolvedMobileSong(syncHolder.localSongs)
@@ -3858,6 +4302,11 @@ fun BitChordDesktopApp() {
                         saveQueue()
                         persistence.saveHistory(history)
                         playbackEngine.load(target, playWhenReady = isPlaying, startAtMs = positionMs.coerceAtLeast(0L))
+                        persistDesktopResumeAsync(
+                            overrideSong = target,
+                            overridePositionMs = positionMs.coerceAtLeast(0L),
+                            overrideDurationMs = target.durationMillis(),
+                        )
                         partySyncHolder[0]?.onLocalIntent(target.videoId)
                         DesktopScrobbling.updateNowPlaying(target)
                     }
@@ -5384,7 +5833,7 @@ fun BitChordDesktopApp() {
 
 }
 
-private fun SyncedSongDto.toResolvedMobileSong(pool: List<Song>): Song {
+internal fun SyncedSongDto.toResolvedMobileSong(pool: List<Song>): Song {
     if (videoId.startsWith("local:") && pool.isNotEmpty()) {
         val fname = localPath?.substringAfterLast('/')?.substringAfterLast('\\')
         val matched = pool.firstOrNull { candidate ->
@@ -6905,6 +7354,7 @@ private enum class DesktopSettingsSection {
     LOCAL_MUSIC,
     STORAGE,
     MISCELLANEOUS,
+    LUMINA_DROP,
     LANGUAGE,
     ADVANCED,
 }
@@ -7525,18 +7975,41 @@ private fun DesktopSettingsScreen(
                         hideVolumeBar,
                         DesktopAppearanceSettings::setHideVolumeBar,
                     )
-                    val edgeDropSettings by EdgeDropManager.store.settings.collectAsState()
+                    val startupState by DesktopStartupManager.state.collectAsState()
                     SettingsToggle(
-                        "Edge-Drop (Laci Tepi Layar)",
-                        "Laci clipboard, Auto-Paste (Ctrl+V), Drag-Drop File Stack, Preview, Emoji & Mini-Player tepi layar",
-                        edgeDropSettings.enabled,
-                    ) { EdgeDropManager.setFeatureEnabled(it) }
-                    if (edgeDropSettings.enabled) {
-                        SettingsNavigationRow(
-                            "Pengaturan Edge-Drop",
-                            "${edgeDropSettings.edge.label} · Hotkey ${edgeDropSettings.hotkey.formatLabel()}",
-                        ) { onOpenEdgeDropSettings() }
+                        title = "Automatically open LuminaChord when your computer starts up",
+                        subtitle = "",
+                        checked = startupState.openOnStartup,
+                        onCheckedChange = DesktopStartupManager::setOpenOnStartup,
+                    )
+                    SettingsToggle(
+                        title = "Start LuminaChord minimized",
+                        subtitle = "Start LuminaChord in the background, out of your way.",
+                        checked = startupState.startMinimized,
+                        enabled = startupState.openOnStartup,
+                        onCheckedChange = DesktopStartupManager::setStartMinimized,
+                    )
+                    startupState.lastError?.let { errorMsg ->
+                        Text(
+                            text = errorMsg,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
                     }
+                }
+            }
+            if (section == DesktopSettingsSection.LUMINA_DROP) item {
+                val edgeDropSettings by EdgeDropManager.store.settings.collectAsState()
+                SettingsGroup("Lumina Drop") {
+                    SettingsNavigationRow(
+                        "Lumina Drop",
+                        if (edgeDropSettings.enabled) {
+                            "Aktif · ${edgeDropSettings.edge.label} · Hover ${if (edgeDropSettings.hoverActivation) "${edgeDropSettings.hoverOpenDelayMs} ms" else "Manual"} · Hotkey ${edgeDropSettings.hotkey.formatLabel()}"
+                        } else {
+                            "Nonaktif · Laci clipboard, Auto-Paste, drag-drop, preview, emoji & mini-player tepi layar"
+                        },
+                    ) { onOpenEdgeDropSettings() }
                 }
             }
             if (section == DesktopSettingsSection.AUDIO_QUALITY) item {
@@ -9152,21 +9625,49 @@ internal fun DesktopBareSlider(
 }
 
 @Composable
-private fun SettingsToggle(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SettingsToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) = SettingsToggle(
+    title = title,
+    subtitle = subtitle,
+    checked = checked,
+    enabled = true,
+    onCheckedChange = onCheckedChange,
+)
+
+@Composable
+private fun SettingsToggle(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
     if (!settingsRowVisible(title, subtitle)) return
     Row(
         Modifier
             .fillMaxWidth()
-            .desktopRowClickable { onCheckedChange(!checked) }
+            .desktopRowClickable(enabled = enabled) { onCheckedChange(!checked) }
+            .graphicsLayer { alpha = if (enabled) 1f else 0.50f }
             .padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, color = DesktopSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = DesktopSecondary, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            }
         }
         Spacer(Modifier.width(18.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = desktopSwitchColors())
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = desktopSwitchColors(),
+        )
     }
 }
 

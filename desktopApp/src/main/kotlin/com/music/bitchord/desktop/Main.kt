@@ -5,6 +5,10 @@ import androidx.compose.runtime.DisposableEffect
 import com.music.bitchord.desktop.edgedrop.DesktopEdgeDropNavRequest
 import com.music.bitchord.desktop.edgedrop.DesktopEdgeDropOverlayWindow
 import com.music.bitchord.desktop.edgedrop.EdgeDropManager
+import com.music.bitchord.desktop.edgedrop.EdgeDropMusicBridge
+import com.music.bitchord.desktop.edgedrop.EdgeMusicCallbacks
+import com.music.bitchord.desktop.edgedrop.EdgeMusicSnapshot
+import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.ui.player.PlayerPlatform
 import com.music.bitchord.data.DebugLog
 import com.music.bitchord.data.TrackLog
@@ -30,11 +34,18 @@ import java.awt.Toolkit
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.painterResource
 
-fun main() {
+fun main(args: Array<String>) {
+    val launchMinimized = DesktopStartupManager.hasMinimizedArg(args)
     // Only one instance of LuminaChord can run at a time.
     // If another instance is running, this notifies it to focus/restore and exits immediately.
-    if (!SingleInstanceLock.acquire()) {
+    if (!SingleInstanceLock.acquire(focusExisting = !launchMinimized)) {
         kotlin.system.exitProcess(0)
+    }
+
+    DesktopStartupManager.reconcileOnLaunch()
+    val hideToTrayOnLaunch = launchMinimized && (!DesktopPlatform.isWindows || DesktopAwtTray.isSupported())
+    if (hideToTrayOnLaunch) {
+        DesktopWindowVisibility.requestStartMinimized()
     }
 
     // Before any WebView exists, so the sign-in window can start over with an empty jar.
@@ -74,10 +85,34 @@ fun main() {
     )
     // The public "apps open right now" count; see Presence.
     DesktopPresence.install()
-    desktopMain()
+    desktopMain(startMinimizedTaskbar = launchMinimized && !hideToTrayOnLaunch)
 }
 
-private fun desktopMain() = application {
+private fun desktopMain(startMinimizedTaskbar: Boolean = false) = application {
+    if (EdgeDropMusicBridge.snapshot.value.song == null) {
+        val restored = DesktopPlaybackResume.restoreStartup()
+        restored.song?.let { song ->
+            EdgeDropMusicBridge.publish(
+                EdgeMusicSnapshot(
+                    song = song,
+                    isPlaying = false,
+                    durationMs = restored.durationMs,
+                    position = PlaybackPosition().apply {
+                        report(restored.positionMs, 0L)
+                        seeks = 1
+                        advancing = false
+                    },
+                ),
+            )
+            EdgeDropMusicBridge.callbacks = EdgeMusicCallbacks(
+                onTogglePlayPause = {
+                    DesktopPlaybackResume.requestAutoResume()
+                    DesktopWindowVisibility.show()
+                },
+                onOpenMainPlayer = { DesktopWindowVisibility.show() },
+            )
+        }
+    }
     EdgeDropManager.startIfEnabled()
     DisposableEffect(Unit) {
         onDispose { EdgeDropManager.shutdown() }
@@ -88,10 +123,17 @@ private fun desktopMain() = application {
     // bring it back from — see [DesktopWindowVisibility].
     val visible by DesktopWindowVisibility.visible.collectAsState()
     val reopenTrigger by DesktopWindowVisibility.reopenTrigger.collectAsState()
-    val state = rememberWindowState(width = 1_220.dp, height = 780.dp)
+    val state = rememberWindowState(
+        width = 1_220.dp,
+        height = 780.dp,
+        isMinimized = startMinimizedTaskbar,
+    )
     LaunchedEffect(visible) {
-        if (visible && state.isMinimized) {
-            state.isMinimized = false
+        if (visible) {
+            if (state.isMinimized) {
+                state.isMinimized = false
+            }
+            DesktopWindowBackdrop.apply()
         }
     }
     LaunchedEffect(reopenTrigger) {

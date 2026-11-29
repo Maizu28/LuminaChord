@@ -15,7 +15,8 @@ enum class StickEdge(val id: String, val label: String) {
 }
 
 enum class EdgeFilterType(val label: String) {
-    ALL("Semua"),
+    ALL("Terbaru"),
+    PINNED("Di-pin"),
     TEXT("Teks"),
     LINKS("Link"),
     IMAGES("Gambar"),
@@ -56,7 +57,8 @@ data class EdgeDropSettings(
     val clearUnpinnedOnRestart: Boolean = false,
     val suppressInFullscreen: Boolean = true,
     val hoverActivation: Boolean = true,
-    val hoverOpenDelayMs: Int = 0,
+    val hoverOpenDelayMs: Int = EDGE_DROP_DEFAULT_HOVER_DELAY_MS,
+    val hoverDelayConfigured: Boolean = false,
     val autoPasteOnClick: Boolean = true,
     val movePastedToTop: Boolean = true,
     val incognito: Boolean = false,
@@ -70,17 +72,24 @@ data class EdgeDropSettings(
     val savedWorkAreaW: Int? = null,
     val savedWorkAreaH: Int? = null,
 ) {
-    fun normalized(): EdgeDropSettings = copy(
-        stickPosition = StickEdge.fromId(stickPosition).id,
-        hotZoneHeight = hotZoneHeight.coerceIn(0.20f, 0.70f),
-        hotZoneWidthPx = hotZoneWidthPx.coerceIn(1, 12),
-        panelHeight = panelHeight.coerceIn(0.40f, 0.92f),
-        historyLimit = historyLimit.coerceIn(50, 2000),
-        autoDeleteHours = autoDeleteHours.coerceAtLeast(0),
-        hoverOpenDelayMs = hoverOpenDelayMs.coerceIn(0, 1000),
-        skinToneIndex = skinToneIndex.coerceIn(0, 5),
-        lyricTextScalePercent = lyricTextScalePercent.coerceIn(60, 180),
-    )
+    fun normalized(): EdgeDropSettings {
+        val resolvedDelay = if (!hoverDelayConfigured && hoverOpenDelayMs == 0) {
+            EDGE_DROP_DEFAULT_HOVER_DELAY_MS
+        } else {
+            hoverOpenDelayMs.coerceIn(0, EDGE_DROP_MAX_HOVER_DELAY_MS)
+        }
+        return copy(
+            stickPosition = StickEdge.fromId(stickPosition).id,
+            hotZoneHeight = hotZoneHeight.coerceIn(0.20f, 0.70f),
+            hotZoneWidthPx = hotZoneWidthPx.coerceIn(1, 12),
+            panelHeight = panelHeight.coerceIn(0.40f, 0.92f),
+            historyLimit = historyLimit.coerceIn(50, 2000),
+            autoDeleteHours = autoDeleteHours.coerceAtLeast(0),
+            hoverOpenDelayMs = resolvedDelay,
+            skinToneIndex = skinToneIndex.coerceIn(0, 5),
+            lyricTextScalePercent = lyricTextScalePercent.coerceIn(60, 200),
+        )
+    }
 
     val edge: StickEdge get() = StickEdge.fromId(stickPosition)
 }
@@ -148,4 +157,11 @@ sealed interface MergeOutcome {
     data class Failed(val message: String) : MergeOutcome
 }
 
+data class HoverDwellState(
+    val startedAtMs: Long,
+    val durationMs: Long,
+)
+
 const val EDGE_DROP_MAX_STACK = 10
+const val EDGE_DROP_DEFAULT_HOVER_DELAY_MS = 500
+const val EDGE_DROP_MAX_HOVER_DELAY_MS = 3000

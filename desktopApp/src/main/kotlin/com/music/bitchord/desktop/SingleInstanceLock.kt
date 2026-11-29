@@ -50,7 +50,7 @@ internal object SingleInstanceLock {
      * @return `true` if this process is the primary instance (can continue execution);
      *         `false` if another instance is already running (notified and should exit).
      */
-    fun acquire(): Boolean {
+    fun acquire(focusExisting: Boolean = true): Boolean {
         try {
             val raf = RandomAccessFile(lockFile, "rw")
             randomAccessFile = raf
@@ -73,8 +73,10 @@ internal object SingleInstanceLock {
             DesktopTrackLog.log("SingleInstanceLock: lock acquisition attempt failed: ${e.message}")
         }
 
-        // Another instance holds the lock: notify it to show itself
-        notifyRunningInstance()
+        // Another instance holds the lock: notify it to show itself unless launched silently
+        if (focusExisting) {
+            notifyRunningInstance()
+        }
         return false
     }
 

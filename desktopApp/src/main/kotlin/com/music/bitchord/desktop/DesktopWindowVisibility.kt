@@ -26,6 +26,16 @@ internal object DesktopWindowVisibility {
     @Volatile
     var keepRunningWhenClosed: Boolean = false
 
+    /** True when this process was started with `--minimized` into the background tray. */
+    @Volatile
+    var startedInBackground: Boolean = false
+        private set
+
+    fun requestStartMinimized() {
+        startedInBackground = true
+        _visible.value = false
+    }
+
     private var windowRef: WeakReference<Window>? = null
     private var isListenerInstalled = false
 

@@ -68,7 +68,7 @@ internal fun EdgeMusicPlayerTab(
     val song = music.song
     val lyricScalePercent = settings.lyricTextScalePercent
     val adjustLyricScale: (Int) -> Unit = { newPct ->
-        EdgeDropManager.updateSettings { it.copy(lyricTextScalePercent = newPct.coerceIn(60, 180)) }
+        EdgeDropManager.updateSettings { it.copy(lyricTextScalePercent = newPct.coerceIn(60, 200)) }
     }
 
     fun computeLivePosMs(): Long {
@@ -80,9 +80,12 @@ internal fun EdgeMusicPlayerTab(
     }
 
     var livePosMs by remember(song?.videoId, music.isMobileOutput) { mutableStateOf(computeLivePosMs()) }
-    var draggingFraction by remember { mutableStateOf<Float?>(null) }
+    var draggingFraction by remember(song?.videoId, music.isMobileOutput) { mutableStateOf<Float?>(null) }
 
-    LaunchedEffect(song?.videoId, music.isPlaying, music.isMobileOutput, music.position.seeks) {
+    LaunchedEffect(song?.videoId, music.isPlaying, music.isMobileOutput, music.position.seeks, music.durationMs) {
+        if (draggingFraction == null) {
+            livePosMs = computeLivePosMs()
+        }
         while (true) {
             if (draggingFraction == null) {
                 livePosMs = computeLivePosMs()
@@ -377,14 +380,14 @@ private fun OutputTargetPillsRow(
                 Modifier
                     .size(20.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = lyricScalePercent < 180) {
-                        onAdjustLyricScale((lyricScalePercent + 10).coerceAtMost(180))
+                    .clickable(enabled = lyricScalePercent < 200) {
+                        onAdjustLyricScale((lyricScalePercent + 10).coerceAtMost(200))
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "+",
-                    color = if (lyricScalePercent < 180) Color.White else EdgeTheme.TextTertiary.copy(alpha = 0.45f),
+                    color = if (lyricScalePercent < 200) Color.White else EdgeTheme.TextTertiary.copy(alpha = 0.45f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
