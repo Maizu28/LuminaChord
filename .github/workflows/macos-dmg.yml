@@ -1,0 +1,70 @@
+name: macOS Desktop DMG
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktopApp/**'
+      - 'desktopUi/**'
+      - 'shared/**'
+      - 'sharedUi/**'
+      - 'native/analyzer/**'
+      - 'app/src/main/assets/*.onnx'
+      - 'app/src/main/cpp/jni/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - '.github/workflows/macos-dmg.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: macos-dmg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-dmg:
+    name: macOS Apple Silicon DMG
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure CMake is installed
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          cmake --version
+
+      - name: Write local.properties
+        run: |
+          echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" > local.properties
+          echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
+          echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run desktop unit tests
+        run: ./gradlew :desktopApp:test --console=plain
+
+      - name: Build macOS DMG
+        run: ./gradlew :desktopApp:packageDmg --console=plain
+
+      - name: List generated DMG
+        run: ls -lh desktopApp/build/compose/binaries/main/dmg/*.dmg
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuminaChord-macOS-arm64-dmg
+          path: desktopApp/build/compose/binaries/main/dmg/*.dmg
+          if-no-files-found: error

@@ -20,7 +20,9 @@ import com.music.bitchord.data.spotify.SpotifyLibrary
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -85,10 +87,26 @@ fun main(args: Array<String>) {
     )
     // The public "apps open right now" count; see Presence.
     DesktopPresence.install()
+    // Fast cleanup on Windows logoff/shutdown so Lumina Drop & tray never delay OS shutdown.
+    Runtime.getRuntime().addShutdownHook(
+        Thread(
+            {
+                runCatching { EdgeDropManager.shutdown() }
+                runCatching { DesktopAwtTray.stop() }
+            },
+            "LuminaChord-OS-Shutdown",
+        ),
+    )
+
     desktopMain(startMinimizedTaskbar = launchMinimized && !hideToTrayOnLaunch)
 }
 
 private fun desktopMain(startMinimizedTaskbar: Boolean = false) = application {
+    val visible by DesktopWindowVisibility.visible.collectAsState()
+    var mainUiActivated by remember { mutableStateOf(visible) }
+    LaunchedEffect(visible) {
+        if (visible) mainUiActivated = true
+    }
     if (EdgeDropMusicBridge.snapshot.value.song == null) {
         val restored = DesktopPlaybackResume.restoreStartup()
         restored.song?.let { song ->
@@ -107,10 +125,15 @@ private fun desktopMain(startMinimizedTaskbar: Boolean = false) = application {
             EdgeDropMusicBridge.callbacks = EdgeMusicCallbacks(
                 onTogglePlayPause = {
                     DesktopPlaybackResume.requestAutoResume()
-                    DesktopWindowVisibility.show()
+                    mainUiActivated = true
                 },
                 onOpenMainPlayer = { DesktopWindowVisibility.show() },
             )
+        }
+    }
+    LaunchedEffect(mainUiActivated) {
+        if (!mainUiActivated && (!DesktopPlatform.isWindows || DesktopAwtTray.isSupported())) {
+            DesktopAwtTray.start { DesktopWindowVisibility.show() }
         }
     }
     EdgeDropManager.startIfEnabled()
@@ -121,7 +144,6 @@ private fun desktopMain(startMinimizedTaskbar: Boolean = false) = application {
 
     // Closing puts the window away rather than ending the process, while there is a tray icon to
     // bring it back from — see [DesktopWindowVisibility].
-    val visible by DesktopWindowVisibility.visible.collectAsState()
     val reopenTrigger by DesktopWindowVisibility.reopenTrigger.collectAsState()
     val state = rememberWindowState(
         width = 1_220.dp,
@@ -157,22 +179,23 @@ private fun desktopMain(startMinimizedTaskbar: Boolean = false) = application {
             DesktopMacFrame.updateCornerRadius(maximized)
         }
     }
-    Window(
-        onCloseRequest = { if (DesktopWindowVisibility.onCloseRequest()) exitApplication() },
-        visible = visible,
-        title = "LuminaChord",
-        icon = painterResource(Res.drawable.logo),
-        state = state,
-        // No system title bar on Windows, where the application draws its own instead — see
-        // [DesktopWindowChrome].
-        undecorated = DesktopPlatform.drawsOwnWindowFrame,
-        // For Mica and Acrylic behind the sidebar and top bar: only a transparent window lets
-        // DWM's material show through the chrome. Fixed at creation, so it is on wherever the
-        // material is possible and the chosen one can be switched live — see [DesktopWindowBackdrop].
-        transparent = DesktopWindowBackdrop.available,
-        resizable = true,
-        onPreviewKeyEvent = { DesktopShortcutSettings.dispatchWindowKeyEvent(it) },
-    ) {
+    if (mainUiActivated) {
+        Window(
+            onCloseRequest = { if (DesktopWindowVisibility.onCloseRequest()) exitApplication() },
+            visible = visible,
+            title = "LuminaChord",
+            icon = painterResource(Res.drawable.logo),
+            state = state,
+            // No system title bar on Windows, where the application draws its own instead — see
+            // [DesktopWindowChrome].
+            undecorated = DesktopPlatform.drawsOwnWindowFrame,
+            // For Mica and Acrylic behind the sidebar and top bar: only a transparent window lets
+            // DWM's material show through the chrome. Fixed at creation, so it is on wherever the
+            // material is possible and the chosen one can be switched live — see [DesktopWindowBackdrop].
+            transparent = DesktopWindowBackdrop.available,
+            resizable = true,
+            onPreviewKeyEvent = { DesktopShortcutSettings.dispatchWindowKeyEvent(it) },
+        ) {
         val composeWindow = window
         val openingSize = remember { state.size }
         LaunchedEffect(composeWindow) {
@@ -247,6 +270,7 @@ private fun desktopMain(startMinimizedTaskbar: Boolean = false) = application {
             LocalDesktopWindowScope provides this,
         ) {
             BitChordDesktopApp()
+        }
         }
     }
 

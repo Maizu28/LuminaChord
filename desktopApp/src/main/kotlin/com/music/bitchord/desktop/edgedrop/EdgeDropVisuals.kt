@@ -99,6 +99,13 @@ internal val EDGE_FLYOUT_GAP = 12.dp
 internal val EDGE_FLARE_SIZE = 30.dp
 internal val EDGE_TOP_DOCK_HEIGHT = 210.dp
 
+internal fun computeEffectiveTopDockHeightDp(
+    activeTab: EdgeDrawerTab,
+    inBladeSettings: Boolean,
+    lyricTextScalePercent: Int,
+    maxWorkAreaHeightDp: Float,
+): Float = EDGE_TOP_DOCK_HEIGHT.value.coerceAtMost(maxWorkAreaHeightDp.coerceAtLeast(EDGE_TOP_DOCK_HEIGHT.value))
+
 internal data class SpecularHighlightGeometry(
     val clampedCursor: Offset,
     val topFocusX: Float,

@@ -608,7 +608,7 @@ internal fun computeLyricViewportMetrics(
         val containedBaseScale = minOf(widthRatio, containedHeightRatio).coerceIn(0.38f, 1.0f)
         val innerWidthDp = (maxWidthDp - 16f).coerceAtLeast(60f)
         val maxSpByWidth = (innerWidthDp * 0.155f).coerceIn(13f, 38f)
-        val maxSpByHeight = ((maxHeightDp - 10f).coerceAtLeast(48f) * 0.275f).coerceIn(13f, 38f)
+        val maxSpByHeight = ((maxHeightDp - 8f).coerceAtLeast(48f) * 0.285f).coerceIn(13f, 38f)
         val maxAllowedSp = minOf(38f, maxSpByWidth, maxSpByHeight)
         (34f * containedBaseScale * clampedUserScale).coerceIn(10.5f, maxAllowedSp)
     } else {

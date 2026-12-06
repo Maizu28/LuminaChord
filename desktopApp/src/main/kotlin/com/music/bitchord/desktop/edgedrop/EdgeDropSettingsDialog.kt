@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,8 +145,14 @@ internal fun EdgeDropInBladeSettings(
         }
 
         if (isHorizontal) {
+            val hSettingsState = rememberLazyListState()
+            val hSettingsScope = rememberCoroutineScope()
             LazyRow(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                state = hSettingsState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .edgeHorizontalWheelScroll(hSettingsState, hSettingsScope),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (tab == 0) {

@@ -63,6 +63,7 @@ object EdgeDropWin32 {
     private const val CF_HDROP = 15
     private const val VK_LBUTTON = 0x01
     private const val VK_RBUTTON = 0x02
+    private const val VK_SHIFT = 0x10
     private const val VK_CONTROL = 0x11
     private const val VK_V = 0x56
     private const val KEYEVENTF_KEYUP = 0x0002L
@@ -285,6 +286,12 @@ object EdgeDropWin32 {
         input.input.ki.time = WinDef.DWORD(0L)
         input.input.ki.dwExtraInfo = BaseTSD.ULONG_PTR(0L)
     }
+
+    fun isCtrlKeyDown(): Boolean =
+        DesktopPlatform.isWindows && runCatching { (User32.INSTANCE.GetAsyncKeyState(VK_CONTROL).toInt() and 0x8000) != 0 }.getOrDefault(false)
+
+    fun isShiftKeyDown(): Boolean =
+        DesktopPlatform.isWindows && runCatching { (User32.INSTANCE.GetAsyncKeyState(VK_SHIFT).toInt() and 0x8000) != 0 }.getOrDefault(false)
 
     /** True when another application's OS drag (with `SysDragImage` DWM ghost) is in progress. */
     fun isExternalDragActive(): Boolean {

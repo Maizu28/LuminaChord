@@ -68,6 +68,8 @@ fun DesktopEdgeDropOverlayWindow(
     val hoverDwell by EdgeDropManager.hoverDwellState.collectAsState()
     val captureHint by EdgeDropManager.clipboardWatcher.captureHintTick.collectAsState()
     val fullscreenSuppressed by EdgeDropManager.fullscreenSuppressed.collectAsState()
+    val activeTab by EdgeDropManager.activeTab.collectAsState()
+    val inBladeSettings by EdgeDropManager.inBladeSettings.collectAsState()
 
     var showCopyPulse by remember { mutableStateOf(false) }
     LaunchedEffect(captureHint) {
@@ -112,7 +114,18 @@ fun DesktopEdgeDropOverlayWindow(
 
     val panelHdp = (waHdp * settings.panelHeight).coerceIn(340f, waHdp - flareDp * 2f)
     val sideTotalH = minOf(waHdp, maxOf(panelHdp + flareDp * 2f, waHdp * settings.hotZoneHeight + 12f))
-    val topDockH = EDGE_TOP_DOCK_HEIGHT.value
+    val targetTopDockH = computeEffectiveTopDockHeightDp(
+        activeTab = activeTab,
+        inBladeSettings = inBladeSettings,
+        lyricTextScalePercent = settings.lyricTextScalePercent,
+        maxWorkAreaHeightDp = waHdp,
+    )
+    val animatedTopDockH by animateDpAsState(
+        targetValue = targetTopDockH.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
+        label = "topDockHeight",
+    )
+    val topDockH = maxOf(targetTopDockH, animatedTopDockH.value)
     val winHdp = when (edge) {
         StickEdge.LEFT, StickEdge.RIGHT -> sideTotalH
         StickEdge.TOP -> if (hasPreview) minOf(waHdp - 20f, topDockH + flyoutGapDp + 440f) else topDockH + 56f
@@ -437,7 +450,7 @@ fun DesktopEdgeDropOverlayWindow(
                                     onOpenSettingsPage = onOpenSettingsPage,
                                     modifier = Modifier
                                         .width(topShelfW.dp)
-                                        .height(EDGE_TOP_DOCK_HEIGHT),
+                                        .height(animatedTopDockH),
                                 )
                                 EdgeReverseCurveFlare(FlareCorner.TOP_RIGHT)
                             }

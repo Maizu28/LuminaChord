@@ -7,9 +7,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.awt.EventQueue
 import java.awt.Window
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
 import kotlin.math.abs
 
 /**
@@ -47,6 +51,8 @@ object EdgeDropManager {
     val inBladeSettingsTab = MutableStateFlow(0)
     val activeCardMenuId = MutableStateFlow<String?>(null)
     val expandedStackId = MutableStateFlow<String?>(null)
+    val selectedItemIds = MutableStateFlow<List<String>>(emptyList())
+    val selectionAnchorId = MutableStateFlow<String?>(null)
     val hoverDwellState = MutableStateFlow<HoverDwellState?>(null)
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
@@ -269,6 +275,8 @@ object EdgeDropManager {
         editingNoteItemId.value = null
         mergingSourceId.value = null
         activeCardMenuId.value = null
+        selectedItemIds.value = emptyList()
+        selectionAnchorId.value = null
         inBladeSettings.value = false
         isPinnedOpen.value = false
         if (isOpen.value) {
@@ -374,18 +382,7 @@ object EdgeDropManager {
         val win = overlayWindow
         val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
         closeDrawerImmediate()
-
-        scheduler.schedule({
-            if (needRestore) {
-                EdgeDropWin32.restoreExternalForeground(win)
-            }
-            Thread.sleep(60L)
-            if (DesktopPlatform.isWindows && !EdgeDropWin32.isOwnWindowForeground(win)) {
-                EdgeDropWin32.sendCtrlV()
-            } else {
-                showToast("Disalin ke clipboard (tekan Ctrl+V untuk menempel)")
-            }
-        }, 70L, TimeUnit.MILLISECONDS)
+        dispatchPasteShortcut(needRestore = needRestore, initialDelayMs = 70L, settleAfterRestoreMs = 60L)
     }
 
     /** Pastes a Unicode emoji directly into the active app without forcing drawer shutdown if pinned. */
@@ -394,15 +391,317 @@ object EdgeDropManager {
         clipboardWatcher.writeTextToClipboard(emojiUnicode, bypassRecord = true)
         val win = overlayWindow
         val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
+        dispatchPasteShortcut(
+            needRestore = needRestore,
+            initialDelayMs = 35L,
+            settleAfterRestoreMs = 45L,
+            fallbackToast = "$emojiUnicode disalin",
+        )
+    }
+
+    private fun dispatchPasteShortcut(
+        needRestore: Boolean,
+        initialDelayMs: Long,
+        settleAfterRestoreMs: Long,
+        fallbackToast: String = "Disalin ke clipboard (tekan Ctrl+V untuk menempel)",
+    ) {
+        val win = overlayWindow
         scheduler.schedule({
-            if (needRestore) EdgeDropWin32.restoreExternalForeground(win)
-            Thread.sleep(45L)
+            if (needRestore) {
+                EdgeDropWin32.restoreExternalForeground(win)
+            }
+            Thread.sleep(settleAfterRestoreMs)
             if (DesktopPlatform.isWindows && !EdgeDropWin32.isOwnWindowForeground(win)) {
                 EdgeDropWin32.sendCtrlV()
             } else {
-                showToast("$emojiUnicode disalin")
+                showToast(fallbackToast)
             }
-        }, 35L, TimeUnit.MILLISECONDS)
+        }, initialDelayMs, TimeUnit.MILLISECONDS)
+    }
+
+    // -----------------------------------------------------------------------
+    // Single-Item OS Open / Open With / Reveal
+    // -----------------------------------------------------------------------
+
+    fun openItemDefault(item: EdgeDropItem) {
+        when (item.kind) {
+            EdgeItemKind.TEXT -> {
+                if (item.isUrl) {
+                    val url = EdgeDropUrlParser.parse(item.text)?.cleanUrl ?: item.text.trim()
+                    EdgeDropOsActions.openUrl(url)
+                    showToast("Membuka tautan di browser")
+                } else {
+                    val ok = EdgeDropOsActions.openTextFile(store.tempDirectory(), store.getFullText(item.id), openWith = false)
+                    if (!ok) showToast("Gagal membuka teks")
+                }
+            }
+            EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                val img = item.images.firstOrNull()
+                val path = img?.let { store.resolveImagePath(it.imageId, it.ext) }
+                if (path == null || !EdgeDropOsActions.openPath(path)) {
+                    showToast("File gambar tidak ditemukan")
+                }
+            }
+            EdgeItemKind.FILES -> {
+                val path = item.files.firstOrNull()?.path?.let { Path.of(it) }
+                if (path == null || !EdgeDropOsActions.openPath(path)) {
+                    showToast("File atau folder sudah tidak ada")
+                }
+            }
+        }
+    }
+
+    fun openItemWith(item: EdgeDropItem) {
+        val ok = when (item.kind) {
+            EdgeItemKind.TEXT -> EdgeDropOsActions.openTextFile(
+                store.tempDirectory(),
+                store.getFullText(item.id),
+                openWith = true,
+            )
+            EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                val img = item.images.firstOrNull()
+                val path = img?.let { store.resolveImagePath(it.imageId, it.ext) }
+                path != null && EdgeDropOsActions.openWithPath(path)
+            }
+            EdgeItemKind.FILES -> {
+                val path = item.files.firstOrNull()?.path?.let { Path.of(it) }
+                path != null && EdgeDropOsActions.openWithPath(path)
+            }
+        }
+        if (!ok) showToast("Tidak dapat membuka dialog Open With")
+    }
+
+    fun revealItemInExplorer(item: EdgeDropItem) {
+        val path = when (item.kind) {
+            EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                val img = item.images.firstOrNull()
+                img?.let { store.resolveImagePath(it.imageId, it.ext)?.toAbsolutePath()?.toString() }
+            }
+            EdgeItemKind.FILES -> item.files.firstOrNull()?.path
+            EdgeItemKind.TEXT -> null
+        }
+        if (path != null) {
+            revealInExplorer(path)
+        } else {
+            showToast("Lokasi file tidak tersedia")
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Ordered Multi-Select & Combined Paste (1, 2, 3, 4...)
+    // -----------------------------------------------------------------------
+
+    fun toggleSelectItem(itemId: String) {
+        selectedItemIds.value = EdgeDropMultiSelect.toggleOrderedSelection(selectedItemIds.value, itemId)
+        selectionAnchorId.value = if (itemId in selectedItemIds.value) itemId else selectedItemIds.value.lastOrNull()
+    }
+
+    fun rangeSelectToItem(targetId: String, visibleIds: List<String>) {
+        val anchor = selectionAnchorId.value ?: visibleIds.firstOrNull()
+        selectedItemIds.value = EdgeDropMultiSelect.rangeSelectOrdered(
+            current = selectedItemIds.value,
+            visibleIds = visibleIds,
+            anchorId = anchor,
+            targetId = targetId,
+        )
+        selectionAnchorId.value = targetId
+    }
+
+    fun selectAllVisible(visibleIds: List<String>) {
+        if (visibleIds.isEmpty()) return
+        val existing = selectedItemIds.value
+        val merged = existing + visibleIds.filterNot { it in existing }
+        selectedItemIds.value = merged
+        selectionAnchorId.value = merged.lastOrNull()
+    }
+
+    fun clearSelection() {
+        selectedItemIds.value = emptyList()
+        selectionAnchorId.value = null
+    }
+
+    fun selectedItemsOrdered(): List<EdgeDropItem> {
+        val all = store.items.value.associateBy { it.id }
+        return selectedItemIds.value.mapNotNull { all[it] }
+    }
+
+    fun copyCombinedToClipboard(numberedText: Boolean = false) {
+        val ordered = selectedItemsOrdered()
+        if (ordered.isEmpty()) return
+        if (writeCombinedPayloadToClipboard(ordered, numberedText)) {
+            showToast("Disalin gabungan ${ordered.size} item ke clipboard")
+        } else {
+            showToast("Item campuran: gunakan Apply Berurutan untuk menempel")
+        }
+    }
+
+    fun applyPasteCombined(numberedText: Boolean = false) {
+        val ordered = selectedItemsOrdered()
+        if (ordered.isEmpty()) return
+        if (ordered.size == 1 && !numberedText) {
+            autoPasteItem(ordered.first())
+            return
+        }
+        val allText = ordered.all { it.kind == EdgeItemKind.TEXT }
+        val allImages = ordered.all { it.kind == EdgeItemKind.IMAGE || it.kind == EdgeItemKind.IMAGE_COLLECTION }
+        val allNonText = ordered.none { it.kind == EdgeItemKind.TEXT }
+        if (!allText && !allImages && !allNonText) {
+            applyPasteSequential()
+            return
+        }
+
+        val ok = writeCombinedPayloadToClipboard(ordered, numberedText)
+        if (!ok) {
+            showToast("Gagal menyiapkan gabungan ${ordered.size} item")
+            return
+        }
+        val cfg = store.settings.value
+        if (cfg.movePastedToTop) {
+            ordered.asReversed().forEach { store.touch(it.id) }
+        }
+        val win = overlayWindow
+        val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
+        closeDrawerImmediate()
+        dispatchPasteShortcut(needRestore = needRestore, initialDelayMs = 70L, settleAfterRestoreMs = 60L)
+    }
+
+    fun applyPasteSequential() {
+        val ordered = selectedItemsOrdered()
+        if (ordered.isEmpty()) return
+        val win = overlayWindow
+        val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
+        closeDrawerImmediate()
+        scheduler.schedule({
+            if (needRestore) {
+                EdgeDropWin32.restoreExternalForeground(win)
+            }
+            Thread.sleep(70L)
+            if (!DesktopPlatform.isWindows || EdgeDropWin32.isOwnWindowForeground(win)) {
+                showToast("Tidak bisa fokus ke jendela target")
+                return@schedule
+            }
+            for ((idx, item) in ordered.withIndex()) {
+                if (clipboardWatcher.writeItemToClipboard(item)) {
+                    Thread.sleep(130L)
+                    EdgeDropWin32.sendCtrlV()
+                    if (idx + 1 < ordered.size) {
+                        Thread.sleep(180L)
+                    }
+                }
+            }
+        }, 70L, TimeUnit.MILLISECONDS)
+    }
+
+    fun mergeSelectedIntoStack() {
+        val ordered = selectedItemsOrdered()
+        val compatible = ordered.filter { it.kind != EdgeItemKind.TEXT }
+        if (compatible.size < 2) {
+            showToast("Pilih minimal 2 gambar atau file untuk digabung")
+            return
+        }
+        var targetId = compatible.first().id
+        var mergedCount = 1
+        for (item in compatible.drop(1)) {
+            if (store.merge(item.id, targetId) == MergeOutcome.Success) {
+                mergedCount++
+            }
+        }
+        clearSelection()
+        if (mergedCount > 1) {
+            showToast("Berhasil menggabungkan $mergedCount item ke stack")
+        } else {
+            showToast("Gagal menggabungkan item terpilih")
+        }
+    }
+
+    fun openSelectedItems() {
+        val ordered = selectedItemsOrdered()
+        if (ordered.isEmpty()) return
+        var opened = 0
+        ordered.take(8).forEach { item ->
+            when (item.kind) {
+                EdgeItemKind.TEXT -> if (item.isUrl) {
+                    val url = EdgeDropUrlParser.parse(item.text)?.cleanUrl ?: item.text.trim()
+                    EdgeDropOsActions.openUrl(url)
+                    opened++
+                }
+                EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                    val img = item.images.firstOrNull()
+                    val path = img?.let { store.resolveImagePath(it.imageId, it.ext) }
+                    if (path != null && EdgeDropOsActions.openPath(path)) opened++
+                }
+                EdgeItemKind.FILES -> {
+                    val path = item.files.firstOrNull()?.path?.let { Path.of(it) }
+                    if (path != null && EdgeDropOsActions.openPath(path)) opened++
+                }
+            }
+        }
+        showToast(if (opened > 0) "Membuka $opened item" else "Tidak ada item yang bisa dibuka langsung")
+    }
+
+    fun pinSelectedItems(pinned: Boolean) {
+        val ordered = selectedItemsOrdered()
+        ordered.forEach { store.setPinned(it.id, pinned) }
+        showToast(if (pinned) "${ordered.size} item disematkan" else "Pin dilepas untuk ${ordered.size} item")
+    }
+
+    fun deleteSelectedItems() {
+        val ordered = selectedItemsOrdered()
+        val preview = previewItemId.value
+        ordered.forEach { item ->
+            if (preview == item.id) previewItemId.value = null
+            store.delete(item.id)
+        }
+        clearSelection()
+        showToast("${ordered.size} item dihapus")
+    }
+
+    private fun writeCombinedPayloadToClipboard(ordered: List<EdgeDropItem>, numberedText: Boolean): Boolean {
+        val allText = ordered.all { it.kind == EdgeItemKind.TEXT }
+        val allImages = ordered.all { it.kind == EdgeItemKind.IMAGE || it.kind == EdgeItemKind.IMAGE_COLLECTION }
+        val allNonText = ordered.none { it.kind == EdgeItemKind.TEXT }
+
+        if (allText) {
+            val combined = EdgeDropMultiSelect.combineTexts(
+                ordered.map { store.getFullText(it.id) },
+                numbered = numberedText,
+            )
+            return combined.isNotEmpty() && clipboardWatcher.writeTextToClipboard(combined, bypassRecord = true)
+        }
+
+        if (allImages) {
+            val loadedImages = ArrayList<BufferedImage>()
+            for (item in ordered) {
+                for (img in item.images) {
+                    val path = store.resolveImagePath(img.imageId, img.ext) ?: continue
+                    if (Files.isRegularFile(path)) {
+                        runCatching { ImageIO.read(path.toFile()) }.getOrNull()?.let { loadedImages.add(it) }
+                    }
+                }
+            }
+            val stitched = EdgeDropMultiSelect.stitchImagesVertically(loadedImages) ?: return false
+            return clipboardWatcher.writeImageToClipboard(stitched)
+        }
+
+        if (allNonText) {
+            val orderedPaths = ArrayList<Path>()
+            for (item in ordered) {
+                when (item.kind) {
+                    EdgeItemKind.FILES -> item.files.forEach { f ->
+                        val p = Path.of(f.path)
+                        if (Files.exists(p)) orderedPaths.add(p)
+                    }
+                    EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                        orderedPaths.addAll(store.stageFilesForTransfer(DragSubRequest(itemId = item.id)))
+                    }
+                    else -> {}
+                }
+            }
+            if (orderedPaths.isEmpty()) return false
+            return clipboardWatcher.writeFileListToClipboard(orderedPaths)
+        }
+
+        return false
     }
 
     fun showToast(msg: String) {

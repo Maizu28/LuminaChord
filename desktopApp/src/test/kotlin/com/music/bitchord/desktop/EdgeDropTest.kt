@@ -4,10 +4,12 @@ import androidx.compose.ui.geometry.Offset
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.desktop.edgedrop.DragSubRequest
+import com.music.bitchord.desktop.edgedrop.EdgeDrawerTab
 import com.music.bitchord.desktop.edgedrop.EdgeDropCodeDetector
 import com.music.bitchord.desktop.edgedrop.EdgeDropColorParser
 import com.music.bitchord.desktop.edgedrop.EdgeDropEmojiCatalog
 import com.music.bitchord.desktop.edgedrop.EdgeDropItem
+import com.music.bitchord.desktop.edgedrop.EdgeDropMultiSelect
 import com.music.bitchord.desktop.edgedrop.EdgeDropMusicBridge
 import com.music.bitchord.desktop.edgedrop.EdgeDropSettings
 import com.music.bitchord.desktop.edgedrop.EdgeDropStickProbe
@@ -20,6 +22,7 @@ import com.music.bitchord.desktop.edgedrop.EdgeWorkArea
 import com.music.bitchord.desktop.edgedrop.MergeOutcome
 import com.music.bitchord.desktop.edgedrop.SeamTrackerState
 import com.music.bitchord.desktop.edgedrop.StickEdge
+import com.music.bitchord.desktop.edgedrop.computeEffectiveTopDockHeightDp
 import com.music.bitchord.desktop.edgedrop.computeSpecularHighlightGeometry
 import com.music.bitchord.desktop.edgedrop.filterEdgeClipboardItems
 import com.music.bitchord.playback.PlaybackPosition
@@ -169,6 +172,35 @@ class EdgeDropTest {
         assertEquals(200, EdgeDropSettings(lyricTextScalePercent = 200).normalized().lyricTextScalePercent)
         assertEquals(200, EdgeDropSettings(lyricTextScalePercent = 250).normalized().lyricTextScalePercent)
         assertEquals(135, EdgeDropSettings(lyricTextScalePercent = 135).normalized().lyricTextScalePercent)
+    }
+
+    @Test
+    fun topDockHeightRemainsConstantAcrossLyricScales() {
+        val scales = listOf(60, 100, 150, 200)
+        scales.forEach { scale ->
+            val musicHeight = computeEffectiveTopDockHeightDp(
+                activeTab = EdgeDrawerTab.MUSIC,
+                inBladeSettings = false,
+                lyricTextScalePercent = scale,
+                maxWorkAreaHeightDp = 1080f,
+            )
+            assertEquals(210f, musicHeight, 0.01f)
+        }
+        val clipboard = computeEffectiveTopDockHeightDp(
+            activeTab = EdgeDrawerTab.CLIPBOARD,
+            inBladeSettings = false,
+            lyricTextScalePercent = 200,
+            maxWorkAreaHeightDp = 1080f,
+        )
+        val settings = computeEffectiveTopDockHeightDp(
+            activeTab = EdgeDrawerTab.MUSIC,
+            inBladeSettings = true,
+            lyricTextScalePercent = 200,
+            maxWorkAreaHeightDp = 1080f,
+        )
+
+        assertEquals(210f, clipboard, 0.01f)
+        assertEquals(210f, settings, 0.01f)
     }
 
     @Test
@@ -363,5 +395,54 @@ class EdgeDropTest {
 
         val linkView = filterEdgeClipboardItems(all, EdgeFilterType.LINKS, "")
         assertEquals(listOf("r2"), linkView.map { it.id })
+    }
+
+    @Test
+    fun orderedSelectionPreservesPickOrderAcrossCtrlAndShiftClicks() {
+        val visible = listOf("a", "b", "c", "d", "e")
+
+        var sel = emptyList<String>()
+        sel = EdgeDropMultiSelect.toggleOrderedSelection(sel, "d")
+        sel = EdgeDropMultiSelect.toggleOrderedSelection(sel, "b")
+        assertEquals(listOf("d", "b"), sel)
+
+        // Shift+Click range from anchor 'b' to 'e' preserves 'd'=#1, 'b'=#2, adds 'c'=#3, 'e'=#4
+        sel = EdgeDropMultiSelect.rangeSelectOrdered(sel, visible, anchorId = "b", targetId = "e")
+        assertEquals(listOf("d", "b", "c", "e"), sel)
+
+        // Deselecting #2 ('b') compacts remaining order to d=#1, c=#2, e=#3
+        sel = EdgeDropMultiSelect.toggleOrderedSelection(sel, "b")
+        assertEquals(listOf("d", "c", "e"), sel)
+    }
+
+    @Test
+    fun combinedTextAndCollageImageStitchRespectExactOrder() {
+        assertEquals("satu\ndua\ntiga", EdgeDropMultiSelect.combineTexts(listOf("satu", "dua", "tiga"), numbered = false))
+        assertEquals("1. satu\n2. dua\n3. tiga", EdgeDropMultiSelect.combineTexts(listOf("satu", "dua", "tiga"), numbered = true))
+
+        assertEquals(2.5f, EdgeDropMultiSelect.resolveHorizontalWheelDelta(0f, 2.5f))
+        assertEquals(-1.5f, EdgeDropMultiSelect.resolveHorizontalWheelDelta(-1.5f, 4f))
+
+        fun solidImage(w: Int, h: Int, rgb: Int): java.awt.image.BufferedImage =
+            java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+                val g = createGraphics()
+                g.color = java.awt.Color(rgb)
+                g.fillRect(0, 0, w, h)
+                g.dispose()
+            }
+
+        val img1 = solidImage(480, 40, 0xE53935)
+        val img2 = solidImage(480, 40, 0x43A047)
+        val img3 = solidImage(480, 40, 0x1E88E5)
+        val stitched = EdgeDropMultiSelect.stitchImagesVertically(listOf(img1, img2, img3), gapPx = 10, paddingPx = 10)
+        assertNotNull(stitched)
+        assertTrue(stitched.height > 120)
+        val cx = stitched.width / 2
+        val topRgb = stitched.getRGB(cx, 25) and 0xFFFFFF
+        val midRgb = stitched.getRGB(cx, 75) and 0xFFFFFF
+        val botRgb = stitched.getRGB(cx, 125) and 0xFFFFFF
+        assertEquals(0xE53935, topRgb)
+        assertEquals(0x43A047, midRgb)
+        assertEquals(0x1E88E5, botRgb)
     }
 }

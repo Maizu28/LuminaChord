@@ -351,6 +351,10 @@ class EdgeDropClipboardWatcher(
     private fun writeImageFileToClipboardInternal(path: Path?): Boolean {
         if (path == null || !java.nio.file.Files.isRegularFile(path)) return false
         val img = ImageIO.read(path.toFile()) ?: return false
+        return writeBufferedImageToClipboardInternal(img)
+    }
+
+    private fun writeBufferedImageToClipboardInternal(img: BufferedImage): Boolean {
         val transferable = object : Transferable {
             override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
             override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor
@@ -361,6 +365,36 @@ class EdgeDropClipboardWatcher(
         }
         Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
         return true
+    }
+
+    fun writeImageToClipboard(image: BufferedImage): Boolean {
+        setPaused(true)
+        return try {
+            writeBufferedImageToClipboardInternal(image)
+        } catch (t: Throwable) {
+            DesktopTrackLog.log("EdgeDrop writeImage failed: ${t.message}")
+            false
+        } finally {
+            scheduler.schedule({
+                invalidateSignature()
+                setPaused(false)
+            }, 350L, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    fun writeFileListToClipboard(paths: List<Path>): Boolean {
+        setPaused(true)
+        return try {
+            writeFilesToClipboardInternal(paths)
+        } catch (t: Throwable) {
+            DesktopTrackLog.log("EdgeDrop writeFileList failed: ${t.message}")
+            false
+        } finally {
+            scheduler.schedule({
+                invalidateSignature()
+                setPaused(false)
+            }, 350L, TimeUnit.MILLISECONDS)
+        }
     }
 
     private fun peekCheapSignature(): String {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,14 +29,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -43,6 +49,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
@@ -87,7 +94,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -134,6 +144,7 @@ internal fun EdgeDropBladeContent(
     val mergingSourceId by EdgeDropManager.mergingSourceId.collectAsState()
     val cardMenuId by EdgeDropManager.activeCardMenuId.collectAsState()
     val expandedStackId by EdgeDropManager.expandedStackId.collectAsState()
+    val selectedIds by EdgeDropManager.selectedItemIds.collectAsState()
     val inBladeSettings by EdgeDropManager.inBladeSettings.collectAsState()
     val inSettingsTab by EdgeDropManager.inBladeSettingsTab.collectAsState()
     val dragOverDrawer by EdgeDropManager.dragOverDrawer.collectAsState()
@@ -365,6 +376,7 @@ internal fun EdgeDropBladeContent(
                                 previewId = previewId,
                                 expandedStackId = expandedStackId,
                                 mergingSourceId = mergingSourceId,
+                                selectedIds = selectedIds,
                                 autoPaste = settings.autoPasteOnClick,
                                 onDragOutItem = onDragOutItem,
                             )
@@ -424,13 +436,42 @@ internal fun EdgeDropBladeContent(
             }
         }
 
-        // Right-click Card Context Menu (.card-menu)
+        // Right-click Card Context Menu (.card-menu) — switches cleanly between Multi-Select & Single-Item menus
         val menuTarget = cardMenuId?.let { id -> items.firstOrNull { it.id == id } }
         if (menuTarget != null) {
-            EdgeCardContextMenu(
-                item = menuTarget,
-                mergingActive = mergingSourceId != null,
-                onDismiss = { EdgeDropManager.activeCardMenuId.value = null },
+            val orderedSelected = remember(selectedIds, items) {
+                val byId = items.associateBy { it.id }
+                selectedIds.mapNotNull { byId[it] }
+            }
+            if (orderedSelected.isNotEmpty()) {
+                EdgeMultiSelectContextMenu(
+                    selected = orderedSelected,
+                    visibleIds = filtered.map { it.id },
+                    isHorizontal = isHorizontal,
+                    onDismiss = { EdgeDropManager.activeCardMenuId.value = null },
+                )
+            } else {
+                EdgeCardContextMenu(
+                    item = menuTarget,
+                    mergingActive = mergingSourceId != null,
+                    isHorizontal = isHorizontal,
+                    onDismiss = { EdgeDropManager.activeCardMenuId.value = null },
+                )
+            }
+        }
+
+        // Ordered Multi-Selection Floating Bar (`1, 2, 3, 4...` -> Apply / Menu / Delete / Cancel)
+        if (selectedIds.isNotEmpty() && mergingSourceId == null && cardMenuId == null && !inBladeSettings && activeTab == EdgeDrawerTab.CLIPBOARD) {
+            EdgeSelectionActionBar(
+                selectedCount = selectedIds.size,
+                isHorizontal = isHorizontal,
+                onApply = { EdgeDropManager.applyPasteCombined() },
+                onOpenMenu = { EdgeDropManager.activeCardMenuId.value = selectedIds.lastOrNull() },
+                onDelete = { EdgeDropManager.deleteSelectedItems() },
+                onClear = { EdgeDropManager.clearSelection() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (isHorizontal) 10.dp else 44.dp, start = 12.dp, end = 12.dp),
             )
         }
 
@@ -803,12 +844,18 @@ private fun EdgeClipboardList(
     previewId: String?,
     expandedStackId: String?,
     mergingSourceId: String?,
+    selectedIds: List<String>,
     autoPaste: Boolean,
     onDragOutItem: (DragSubRequest) -> Unit,
 ) {
     val vListState = rememberLazyListState()
     val hListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val visibleIds = remember(items) { items.map { it.id } }
+    val selectionOrderMap = remember(selectedIds) {
+        selectedIds.withIndex().associate { (i, id) -> id to (i + 1) }
+    }
+    val anySelected = selectedIds.isNotEmpty()
 
     if (items.isEmpty()) {
         val (title, hint) = remember(hasQuery, filter) {
@@ -839,8 +886,15 @@ private fun EdgeClipboardList(
         if (isHorizontal) {
             LazyRow(
                 state = hListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .edgeHorizontalWheelScroll(hListState, scope),
+                contentPadding = PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 6.dp,
+                    bottom = if (anySelected) 48.dp else 6.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -852,6 +906,9 @@ private fun EdgeClipboardList(
                         isPreviewing = previewId == item.id,
                         expanded = expandedStackId == item.id,
                         mergingSourceId = mergingSourceId,
+                        visibleIds = visibleIds,
+                        selectionOrder = selectionOrderMap[item.id],
+                        anySelected = anySelected,
                         autoPaste = autoPaste,
                         onDragOut = onDragOutItem,
                     )
@@ -861,7 +918,12 @@ private fun EdgeClipboardList(
             LazyColumn(
                 state = vListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 2.dp,
+                    bottom = if (anySelected) 54.dp else 8.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
             ) {
                 items(items, key = { it.id }) { item ->
@@ -872,6 +934,9 @@ private fun EdgeClipboardList(
                         isPreviewing = previewId == item.id,
                         expanded = expandedStackId == item.id,
                         mergingSourceId = mergingSourceId,
+                        visibleIds = visibleIds,
+                        selectionOrder = selectionOrderMap[item.id],
+                        anySelected = anySelected,
                         autoPaste = autoPaste,
                         onDragOut = onDragOutItem,
                     )
@@ -906,6 +971,9 @@ private fun EdgeDropItemCard(
     isPreviewing: Boolean,
     expanded: Boolean,
     mergingSourceId: String?,
+    visibleIds: List<String>,
+    selectionOrder: Int?,
+    anySelected: Boolean,
     autoPaste: Boolean,
     onDragOut: (DragSubRequest) -> Unit,
 ) {
@@ -960,20 +1028,33 @@ private fun EdgeDropItemCard(
         }
     } else Modifier
 
+    var lastPressCtrl by remember(item.id) { mutableStateOf(false) }
+    var lastPressShift by remember(item.id) { mutableStateOf(false) }
+
     val rightClickMod = Modifier.pointerInput(item.id) {
         awaitPointerEventScope {
             while (true) {
                 val ev = awaitPointerEvent()
-                if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
-                    ev.changes.forEach { it.consume() }
-                    EdgeDropManager.activeCardMenuId.value =
-                        if (EdgeDropManager.activeCardMenuId.value == item.id) null else item.id
+                if (ev.type == PointerEventType.Press) {
+                    if (ev.buttons.isSecondaryPressed) {
+                        ev.changes.forEach { it.consume() }
+                        EdgeDropManager.activeCardMenuId.value =
+                            if (EdgeDropManager.activeCardMenuId.value == item.id) null else item.id
+                    } else if (ev.buttons.isPrimaryPressed) {
+                        lastPressCtrl = ev.keyboardModifiers.isCtrlPressed || EdgeDropWin32.isCtrlKeyDown()
+                        lastPressShift = ev.keyboardModifiers.isShiftPressed || EdgeDropWin32.isShiftKeyDown()
+                    }
                 }
             }
         }
     }
 
     fun handleCardClick() {
+        val ctrl = lastPressCtrl || EdgeDropWin32.isCtrlKeyDown()
+        val shift = lastPressShift || EdgeDropWin32.isShiftKeyDown()
+        lastPressCtrl = false
+        lastPressShift = false
+
         if (mergeMode) {
             if (mergingSourceId == item.id) {
                 EdgeDropManager.mergingSourceId.value = null
@@ -987,6 +1068,14 @@ private fun EdgeDropItemCard(
             } else {
                 EdgeDropManager.showToast("Hanya file/gambar dapat digabung")
             }
+            return
+        }
+        if (shift) {
+            EdgeDropManager.rangeSelectToItem(item.id, visibleIds)
+            return
+        }
+        if (ctrl || anySelected) {
+            EdgeDropManager.toggleSelectItem(item.id)
             return
         }
         val curPreview = EdgeDropManager.previewItemId.value
@@ -1005,10 +1094,16 @@ private fun EdgeDropItemCard(
         }
     }
 
+    val isSelected = selectionOrder != null
+
     Box(
         modifier = sizeMod
             .clip(cardShape)
             .background(cardBg)
+            .let {
+                if (isSelected) it.border(2.dp, Color.White, cardShape)
+                else it
+            }
             .let { if (colorInfo == null && !(isFolderStyle && !(isBundle && expanded))) it.edgeCardSpecular(if (compact) 14.dp else 18.dp) else it }
             .onPointerEvent(PointerEventType.Enter) { hovered = true }
             .onPointerEvent(PointerEventType.Exit) { hovered = false }
@@ -1057,6 +1152,27 @@ private fun EdgeDropItemCard(
                 cornerRadius = 14.dp,
                 strokeWidth = 2.dp,
             )
+        }
+
+        // Numbered selection order badge (`1`, `2`, `3`, `4`...)
+        if (selectionOrder != null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(7.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(1.dp, Color.Black.copy(alpha = 0.2f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$selectionOrder",
+                    color = Color.Black,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
 
         // Hover Actions Pill (`.actions` -> sits at flap shoulder on folder cards, bottom-right on text/link/color)
@@ -1381,8 +1497,14 @@ private fun FolderFlapCardBody(
             }
 
             if (isHorizontal) {
+                val stackHState = rememberLazyListState()
+                val stackHScope = rememberCoroutineScope()
                 LazyRow(
-                    Modifier.weight(1f).fillMaxWidth(),
+                    state = stackHState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .edgeHorizontalWheelScroll(stackHState, stackHScope),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (item.kind == EdgeItemKind.FILES) {
@@ -1414,12 +1536,16 @@ private fun FolderFlapCardBody(
                     }
                 }
             } else {
+                val stackVScroll = rememberScrollState()
                 Column(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(stackVScroll),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (item.kind == EdgeItemKind.FILES) {
-                        item.files.take(6).forEach { f ->
+                        item.files.forEach { f ->
                             StackSubRowVertical(
                                 title = f.name,
                                 subtitle = "${resolveFileKindVisual(f).badge} · ${formatFileSize(f.sizeBytes)}",
@@ -1429,16 +1555,8 @@ private fun FolderFlapCardBody(
                                 onUngroup = { store.splitSubItem(DragSubRequest(item.id, subPath = f.path)) },
                             )
                         }
-                        if (item.files.size > 6) {
-                            Text(
-                                "+${item.files.size - 6} lainnya — klik Preview untuk semua",
-                                color = EdgeTheme.TextTertiary,
-                                fontSize = 10.5.sp,
-                                modifier = Modifier.clickable { EdgeDropManager.previewItemId.value = item.id }.padding(4.dp),
-                            )
-                        }
                     } else {
-                        item.images.take(5).forEachIndexed { idx, img ->
+                        item.images.forEachIndexed { idx, img ->
                             val bmp by produceState<ImageBitmap?>(null, img.imageId) {
                                 value = withContext(Dispatchers.IO) { store.thumbnailBitmap(img.imageId, true, img.ext) }
                             }
@@ -1766,17 +1884,34 @@ private fun StackSubTileHorizontal(
     }
 }
 
-/** Right-click Card Context Menu matching C:\coding\Edge-Drop (`CardMenu.tsx` & `cardMenu.css`). */
+/** Right-click Card Context Menu with rich type-aware Open / Open With / Select / Paste options. */
 @Composable
 private fun BoxScope.EdgeCardContextMenu(
     item: EdgeDropItem,
     mergingActive: Boolean,
+    isHorizontal: Boolean,
     onDismiss: () -> Unit,
 ) {
     val store = EdgeDropManager.store
     val colorInfo = remember(item.text, item.isColor) {
         if (item.kind == EdgeItemKind.TEXT && item.isColor) EdgeDropColorParser.parse(item.text) else null
     }
+    val openLabel = when {
+        item.kind == EdgeItemKind.TEXT && item.isUrl -> "Open in Browser"
+        item.kind == EdgeItemKind.IMAGE || item.kind == EdgeItemKind.IMAGE_COLLECTION -> "Open Image"
+        item.kind == EdgeItemKind.FILES && item.files.firstOrNull()?.isDirectory == true -> "Open Folder"
+        item.kind == EdgeItemKind.FILES -> "Open File"
+        else -> "Buka di Editor Teks"
+    }
+    val openIcon = when {
+        item.kind == EdgeItemKind.TEXT && item.isUrl -> Icons.AutoMirrored.Rounded.OpenInNew
+        item.kind == EdgeItemKind.IMAGE || item.kind == EdgeItemKind.IMAGE_COLLECTION -> Icons.Rounded.Image
+        else -> Icons.Rounded.FolderOpen
+    }
+    val canReveal = item.kind == EdgeItemKind.FILES || item.kind == EdgeItemKind.IMAGE || item.kind == EdgeItemKind.IMAGE_COLLECTION
+    val isSingleFileTarget = !(item.kind == EdgeItemKind.FILES && item.files.firstOrNull()?.isDirectory == true) &&
+        !(item.kind == EdgeItemKind.TEXT && item.isUrl)
+
     Box(
         Modifier
             .fillMaxSize()
@@ -1786,14 +1921,19 @@ private fun BoxScope.EdgeCardContextMenu(
     ) {
         Surface(
             modifier = Modifier
-                .width(226.dp)
+                .width(if (isHorizontal) 252.dp else 234.dp)
+                .heightIn(max = if (isHorizontal) 204.dp else 440.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.dp, EdgeTheme.Divider, RoundedCornerShape(18.dp))
                 .clickable(enabled = false) {},
             color = EdgeTheme.MenuBg,
             shape = RoundedCornerShape(18.dp),
         ) {
-            Column(Modifier.padding(6.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(6.dp),
+            ) {
                 ContextMenuRow(Icons.Rounded.ContentPaste, "Tempel Sekarang") {
                     onDismiss()
                     EdgeDropManager.autoPasteItem(item)
@@ -1824,12 +1964,27 @@ private fun BoxScope.EdgeCardContextMenu(
                         }
                     }
                 }
-                if (item.kind == EdgeItemKind.TEXT && item.isUrl) {
-                    ContextMenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Buka Tautan") {
-                        val url = EdgeDropUrlParser.parse(item.text)?.cleanUrl ?: item.text.trim()
-                        DesktopExternalLinks.open(url)
+                HorizontalDivider(color = EdgeTheme.Divider, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                ContextMenuRow(openIcon, openLabel) {
+                    EdgeDropManager.openItemDefault(item)
+                    onDismiss()
+                }
+                if (isSingleFileTarget) {
+                    ContextMenuRow(Icons.Rounded.Apps, "Open With...") {
+                        EdgeDropManager.openItemWith(item)
                         onDismiss()
                     }
+                }
+                if (canReveal) {
+                    ContextMenuRow(Icons.Rounded.FolderOpen, "Buka Lokasi di Explorer") {
+                        EdgeDropManager.revealItemInExplorer(item)
+                        onDismiss()
+                    }
+                }
+                HorizontalDivider(color = EdgeTheme.Divider, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                ContextMenuRow(Icons.Rounded.CheckCircle, "Select Item (#1)") {
+                    EdgeDropManager.toggleSelectItem(item.id)
+                    onDismiss()
                 }
                 ContextMenuRow(Icons.Rounded.OpenInFull, "Lihat Preview Lengkap") {
                     EdgeDropManager.previewItemId.value = item.id
@@ -1853,12 +2008,192 @@ private fun BoxScope.EdgeCardContextMenu(
                     onDismiss()
                 }
                 HorizontalDivider(color = EdgeTheme.Divider, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                ContextMenuRow(Icons.Rounded.Delete, "Hapus Item", danger = true) {
+                ContextMenuRow(Icons.Rounded.Delete, "Delete", danger = true) {
                     if (EdgeDropManager.previewItemId.value == item.id) EdgeDropManager.previewItemId.value = null
                     store.delete(item.id)
                     onDismiss()
                 }
             }
+        }
+    }
+}
+
+/** Right-click Multi-Select Context Menu respecting the exact pick order (1, 2, 3, 4...). */
+@Composable
+private fun BoxScope.EdgeMultiSelectContextMenu(
+    selected: List<EdgeDropItem>,
+    visibleIds: List<String>,
+    isHorizontal: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val allText = selected.all { it.kind == EdgeItemKind.TEXT }
+    val allImages = selected.all { it.kind == EdgeItemKind.IMAGE || it.kind == EdgeItemKind.IMAGE_COLLECTION }
+    val allNonText = selected.none { it.kind == EdgeItemKind.TEXT }
+    val compatibleForStack = selected.count { it.kind != EdgeItemKind.TEXT } >= 2
+    val hasOpenable = selected.any { it.kind != EdgeItemKind.TEXT || it.isUrl }
+    val applyLabel = when {
+        allText -> "Apply — Paste Jadi 1 Teks (${selected.size})"
+        allImages -> "Apply — Paste Gabung 1 Gambar (${selected.size})"
+        allNonText -> "Apply — Paste Multi-File (${selected.size})"
+        else -> "Apply — Paste Berurutan (1→${selected.size})"
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.42f))
+            .clickable { onDismiss() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(if (isHorizontal) 272.dp else 252.dp)
+                .heightIn(max = if (isHorizontal) 204.dp else 440.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .border(1.dp, EdgeTheme.Divider, RoundedCornerShape(18.dp))
+                .clickable(enabled = false) {},
+            color = EdgeTheme.MenuBg,
+            shape = RoundedCornerShape(18.dp),
+        ) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(6.dp),
+            ) {
+                Text(
+                    "${selected.size} item dipilih (urutan 1–${selected.size})",
+                    color = EdgeTheme.TextTertiary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                ContextMenuRow(Icons.Rounded.Check, applyLabel, accent = true) {
+                    onDismiss()
+                    EdgeDropManager.applyPasteCombined(numberedText = false)
+                }
+                if (allText) {
+                    ContextMenuRow(Icons.Rounded.ContentPaste, "Apply — Paste Bernomor (1. 2. 3.)") {
+                        onDismiss()
+                        EdgeDropManager.applyPasteCombined(numberedText = true)
+                    }
+                }
+                if (allImages || !allText) {
+                    ContextMenuRow(Icons.Rounded.ContentPaste, "Apply — Paste Satu-per-Satu (1→${selected.size})") {
+                        onDismiss()
+                        EdgeDropManager.applyPasteSequential()
+                    }
+                }
+                if (allText || allNonText) {
+                    ContextMenuRow(Icons.Rounded.ContentCopy, "Salin Gabungan ke Clipboard") {
+                        EdgeDropManager.copyCombinedToClipboard(numberedText = false)
+                        onDismiss()
+                    }
+                }
+                HorizontalDivider(color = EdgeTheme.Divider, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                if (hasOpenable) {
+                    ContextMenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Open Semua Terpilih") {
+                        EdgeDropManager.openSelectedItems()
+                        onDismiss()
+                    }
+                }
+                if (compatibleForStack) {
+                    ContextMenuRow(Icons.AutoMirrored.Rounded.CallMerge, "Gabung Jadi 1 Stack (${selected.size})") {
+                        EdgeDropManager.mergeSelectedIntoStack()
+                        onDismiss()
+                    }
+                }
+                ContextMenuRow(Icons.Rounded.PushPin, "Sematkan Semua") {
+                    EdgeDropManager.pinSelectedItems(true)
+                    onDismiss()
+                }
+                if (visibleIds.size > selected.size) {
+                    ContextMenuRow(Icons.Rounded.Layers, "Pilih Semua (${visibleIds.size})") {
+                        EdgeDropManager.selectAllVisible(visibleIds)
+                        onDismiss()
+                    }
+                }
+                ContextMenuRow(Icons.Rounded.Close, "Batal Pilih") {
+                    EdgeDropManager.clearSelection()
+                    onDismiss()
+                }
+                HorizontalDivider(color = EdgeTheme.Divider, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                ContextMenuRow(Icons.Rounded.Delete, "Delete Terpilih (${selected.size})", danger = true) {
+                    EdgeDropManager.deleteSelectedItems()
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun EdgeSelectionActionBar(
+    selectedCount: Int,
+    isHorizontal: Boolean,
+    onApply: () -> Unit,
+    onOpenMenu: () -> Unit,
+    onDelete: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(EdgeTheme.MenuBg)
+            .border(1.dp, EdgeTheme.Divider, CircleShape)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isHorizontal) 8.dp else 6.dp),
+    ) {
+        Text(
+            "$selectedCount dipilih",
+            color = Color.White,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(EdgeTheme.ActOn)
+                .clickable(onClick = onApply)
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(Icons.Rounded.Check, null, tint = EdgeTheme.ActOnInk, modifier = Modifier.size(13.dp))
+            Text("Apply", color = EdgeTheme.ActOnInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(
+            Modifier
+                .clip(CircleShape)
+                .background(EdgeTheme.CardBg)
+                .clickable(onClick = onOpenMenu)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("Menu", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        }
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(EdgeTheme.CardBg)
+                .clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Delete, "Hapus terpilih", tint = EdgeTheme.Danger, modifier = Modifier.size(14.dp))
+        }
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(EdgeTheme.CardBg)
+                .clickable(onClick = onClear),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Close, "Batal pilih", tint = EdgeTheme.TextSecondary, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -1869,16 +2204,21 @@ private fun ContextMenuRow(
     icon: ImageVector,
     label: String,
     danger: Boolean = false,
+    accent: Boolean = false,
     onClick: () -> Unit,
 ) {
     var hovered by remember { mutableStateOf(false) }
     val bg = when {
         danger && hovered -> EdgeTheme.DangerBg
+        accent && hovered -> EdgeTheme.ActOn
+        accent -> Color.White.copy(alpha = 0.14f)
         hovered -> Color.White.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
     val ink = when {
         danger -> EdgeTheme.Danger
+        accent && hovered -> EdgeTheme.ActOnInk
+        accent -> Color.White
         hovered -> Color.White
         else -> Color.White.copy(alpha = 0.86f)
     }
@@ -1896,7 +2236,7 @@ private fun ContextMenuRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(icon, null, tint = ink, modifier = Modifier.size(14.dp))
-        Text(label, color = ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = ink, fontSize = 12.sp, fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
