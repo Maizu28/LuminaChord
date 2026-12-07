@@ -27,7 +27,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 
 [Languages]
@@ -57,3 +57,60 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyApp
 
 [Run]
 Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure ForceCloseRunningApp;
+var
+  TaskkillExe: String;
+  ResultCode: Integer;
+  Attempt: Integer;
+begin
+  TaskkillExe := ExpandConstant('{sys}\taskkill.exe');
+  { Terminate any running launcher + child JVM tree so updates and uninstalls never stall on tray/background windows. }
+  if Exec(TaskkillExe, '/F /T /IM "{#MyAppExeName}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    if ResultCode = 0 then
+    begin
+      for Attempt := 1 to 20 do
+      begin
+        Sleep(150);
+        if not Exec(TaskkillExe, '/F /T /IM "{#MyAppExeName}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+          Break;
+        if ResultCode <> 0 then
+          Break;
+      end;
+      Sleep(250);
+    end;
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  if CurPageID = wpReady then
+    ForceCloseRunningApp;
+  Result := True;
+end;
+
+procedure RegisterExtraCloseApplicationsResources;
+begin
+  { Run before Restart Manager inspects locked files (covers both interactive and /SILENT or /VERYSILENT updates). }
+  ForceCloseRunningApp;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  ForceCloseRunningApp;
+  Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    ForceCloseRunningApp;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    ForceCloseRunningApp;
+end;
