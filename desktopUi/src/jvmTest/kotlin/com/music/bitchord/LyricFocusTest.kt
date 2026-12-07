@@ -97,6 +97,30 @@ class LyricFocusTest {
         )
         assertTrue(sideMax.syncedFontSp <= 33f)
         assertTrue(sideMax.duetLane.value <= 22.6f)
+        // Left/right vertical edge docks anchor lyrics near the top instead of 40% down the card
+        assertTrue(sideMax.anchor.value <= 14f)
+        assertTrue(sideMax.topFadeHeight < sideMax.anchor)
+        assertTrue(sideMax.fadeHeight >= sideMax.topFadeHeight)
+
+        val sideTall = computeLyricViewportMetrics(
+            maxWidthDp = 280f,
+            maxHeightDp = 460f,
+            userScale = 1.5f,
+            containToBounds = true,
+            isSynced = true,
+        )
+        assertTrue(sideTall.anchor.value <= 14f)
+        assertTrue(sideTall.topFadeHeight <= sideTall.anchor - sideTall.glowRoom)
+
+        val sideTallUnsynced = computeLyricViewportMetrics(
+            maxWidthDp = 280f,
+            maxHeightDp = 460f,
+            userScale = 1.5f,
+            containToBounds = true,
+            isSynced = false,
+        )
+        assertTrue(sideTallUnsynced.anchor.value <= 14f)
+        assertEquals(compactDefault.fadeHeight, compactDefault.topFadeHeight)
     }
 
     @Test fun uncontainedMetricsPreserveBaselineWhenUserScaleIsDefault() {
@@ -109,5 +133,7 @@ class LyricFocusTest {
         )
         assertEquals(34f, full.syncedFontSp, 0.01f)
         assertEquals(1.0f, full.lyricScale, 0.001f)
+        assertTrue(full.anchor.value > 250f)
+        assertEquals(full.fadeHeight, full.topFadeHeight)
     }
 }

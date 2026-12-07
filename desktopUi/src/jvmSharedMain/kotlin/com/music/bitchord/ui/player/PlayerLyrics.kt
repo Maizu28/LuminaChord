@@ -583,6 +583,7 @@ internal data class LyricViewportMetrics(
     val gapDotSize: Dp,
     val gapDotGap: Dp,
     val fadeHeight: Dp,
+    val topFadeHeight: Dp,
     val anchor: Dp,
 )
 
@@ -643,6 +644,7 @@ internal fun computeLyricViewportMetrics(
     val gapDotSize = (GAP_DOT_SIZE * layoutScale).coerceAtLeast(5.dp)
     val gapDotGap = (GAP_DOT_GAP * layoutScale).coerceAtLeast(2.dp)
     val fadeHeight = (maxHeightDp.dp * 0.13f).coerceIn(if (containToBounds) 6.dp else 8.dp, 28.dp)
+    val isVerticalContainedDock = containToBounds && maxHeightDp >= 180f
 
     val anchorFraction = if (containToBounds && maxHeightDp < 180f) {
         val compactness = ((maxHeightDp - 90f) / 90f).coerceIn(0f, 1f)
@@ -651,7 +653,18 @@ internal fun computeLyricViewportMetrics(
     } else {
         0.30f + ((maxHeightDp - 130f) / 170f).coerceIn(0f, 1f) * (LINE_ANCHOR_FRACTION - 0.30f)
     }
-    val anchor = if (isSynced) maxHeightDp.dp * anchorFraction else (40.dp * layoutScale).coerceAtLeast(10.dp)
+    val anchor = when {
+        // Left/right vertical docks hold tall lyric boxes while sung lines fade to alpha 0;
+        // pinning the anchor near the top keeps the active text flush without changing layout.
+        isVerticalContainedDock -> maxOf(glowRoom + 4.dp, 8.dp)
+        isSynced -> maxHeightDp.dp * anchorFraction
+        else -> (40.dp * layoutScale).coerceAtLeast(10.dp)
+    }
+    val topFadeHeight = if (isVerticalContainedDock) {
+        (anchor - glowRoom).coerceIn(2.dp, 6.dp)
+    } else {
+        fadeHeight
+    }
 
     return LyricViewportMetrics(
         baseScale = baseScale,
@@ -670,6 +683,7 @@ internal fun computeLyricViewportMetrics(
         gapDotSize = gapDotSize,
         gapDotGap = gapDotGap,
         fadeHeight = fadeHeight,
+        topFadeHeight = topFadeHeight,
         anchor = anchor,
     )
 }
@@ -2196,7 +2210,7 @@ internal fun LyricsPanel(
             // below takes taps at the initial pass, so while a pick is open it
             // would swallow every choice before the row ever saw it.
             .revealLyricsControlsOnTap(!controlsOpen && !picking, onBottomHalfTap)
-            .fadingEdges(fadeHeight),
+            .fadingEdges(topFadeHeight = metrics.topFadeHeight, bottomFadeHeight = fadeHeight),
         // Each row carries glowRoom of its own inset for the halo, so the
         // list hands that much back — otherwise the lines would sit a glow's
         // width further apart and further in than they used to. In contained

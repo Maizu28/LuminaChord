@@ -111,6 +111,18 @@ class EdgeDropTest {
         val fire = EdgeDropEmojiCatalog.all.first { it.unicode == "🔥" }
         assertFalse(fire.supportsSkinTone)
         assertEquals("🔥", EdgeDropEmojiCatalog.withSkinTone(fire, 3))
+
+        val peace = EdgeDropEmojiCatalog.all.first { it.unicode == "✌️" }
+        assertTrue(peace.supportsSkinTone)
+        assertEquals("\u270C\uD83C\uDFFD", EdgeDropEmojiCatalog.withSkinTone(peace, 3))
+
+        val distinctUnicodeCount = EdgeDropEmojiCatalog.all.map { it.unicode }.toSet().size
+        assertEquals(EdgeDropEmojiCatalog.all.size, distinctUnicodeCount)
+        assertTrue(EdgeDropEmojiCatalog.all.size >= 300)
+        EdgeDropEmojiCatalog.categories.filter { it != "Sering" }.forEach { cat ->
+            val count = EdgeDropEmojiCatalog.all.count { it.category == cat }
+            assertTrue(count >= 30, "Category $cat expected >= 30 emojis, got $count")
+        }
     }
 
     @Test
