@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -370,11 +371,13 @@ private fun OutputTargetPillsRow(
                 color = Color.White.copy(alpha = 0.88f),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 modifier = Modifier
+                    .width(34.dp)
                     .clip(CircleShape)
                     .clickable { onAdjustLyricScale(100) }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .padding(vertical = 2.dp),
             )
             Box(
                 Modifier

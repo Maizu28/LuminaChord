@@ -774,9 +774,10 @@ fun BitChordDesktopApp() {
     val activeAccount = accounts.firstOrNull { it.accountId == activeAccountId } ?: accounts.firstOrNull()
     // The account's own library, fetched once a session is in force.
     var libraryState by remember { mutableStateOf<UiState<LibraryPage>>(UiState.Loading) }
-    // Whether YouTube is actually accepting the session, which is not the same as having an account
-    // saved.
-    var youtubeSignedIn by remember { mutableStateOf(false) }
+    // Whether YouTube is actually accepting the session, observed directly from DesktopYouTubeAuth
+    // so UI banners and library sync never drift out of sync with Innertube requests.
+    val youtubeSignedIn by DesktopYouTubeAuth.signedInFlow.collectAsState()
+    val startupActivation = remember { kotlinx.coroutines.CompletableDeferred<Unit>() }
     // Set by an edit that the library feed has not caught up with yet.
     var libraryStale by remember { mutableStateOf(false) }
     // Bumped when the session changes underneath, so the loader below re-runs without anything it
@@ -828,8 +829,12 @@ fun BitChordDesktopApp() {
     // Whoever was signed in last is signed in again, before anything asks YouTube for something
     // that depends on it.
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { DesktopAccounts.activate() }
-        sessionRevision++
+        try {
+            withContext(Dispatchers.IO) { DesktopAccounts.activate() }
+        } finally {
+            startupActivation.complete(Unit)
+            sessionRevision++
+        }
     }
     val audioQualityState = remember { ReactiveState(persistence.audioQuality()) }
     var audioQuality by audioQualityState
@@ -1066,6 +1071,7 @@ fun BitChordDesktopApp() {
             accounts = withContext(Dispatchers.IO) { DesktopAccounts.accounts() }
             activeAccountId = DesktopAccounts.activeAccountId()
             activeProfileId = DesktopAccounts.activeProfileId()
+            sessionRevision++
             overlays.signIn = false
             overlays.accounts = false
         } finally {
@@ -3110,7 +3116,7 @@ fun BitChordDesktopApp() {
         }
         val generation = ++homeGeneration
         val signedIn = DesktopYouTubeAuth.isSignedIn
-        homeIdentity = "$signedIn/${DesktopAccounts.activeAccountId()}"
+        homeIdentity = "$signedIn/${DesktopAccounts.activeAccountId()}/${DesktopAccounts.activeProfileId()}"
         homeState = UiState.Loading
         homeContinuation = null
         homeSeenTitles.clear()
@@ -3124,9 +3130,30 @@ fun BitChordDesktopApp() {
                         homeContinuation = feed.continuation
                         publishHomeShelves(feed.shelves)
                     },
-                    onFailure = {
-                        if (generation == homeGeneration && homeState !is UiState.Success) {
-                            homeState = UiState.Error(it.message ?: "Could not load Home")
+                    onFailure = { failure ->
+                        if (generation != homeGeneration) return@fold
+                        val msg = failure.message.orEmpty()
+                        val authRejected = msg.contains("401") || msg.contains("UNAUTHENTICATED", ignoreCase = true)
+                        if (authRejected) {
+                            DesktopTrackLog.log("home: 401 rejected; clearing stale session and retrying guest feed")
+                            DesktopYouTubeAuth.adopt(null)
+                            homeRecentsLoading = false
+                            homeIdentity = "false/${DesktopAccounts.activeAccountId()}/${DesktopAccounts.activeProfileId()}"
+                            sessionRevision++
+                            DesktopSearchClient.home().fold(
+                                onSuccess = { fallbackFeed ->
+                                    if (generation != homeGeneration) return@fold
+                                    homeContinuation = fallbackFeed.continuation
+                                    publishHomeShelves(fallbackFeed.shelves)
+                                },
+                                onFailure = { fallbackError ->
+                                    if (generation == homeGeneration && homeState !is UiState.Success) {
+                                        homeState = UiState.Error(fallbackError.message ?: "Could not load Home")
+                                    }
+                                },
+                            )
+                        } else if (homeState !is UiState.Success) {
+                            homeState = UiState.Error(msg.ifBlank { "Could not load Home" })
                         }
                     },
                 )
@@ -3262,13 +3289,16 @@ fun BitChordDesktopApp() {
             persistence.saveDownloads(migration.downloads)
         }
         localSongs = withContext(Dispatchers.IO) { DesktopLocalMusic.scan() }
+        // Wait briefly for stored account verification so the first Home fetch does not race
+        // with mid-flight cookie/channel activation.
+        kotlinx.coroutines.withTimeoutOrNull(4_000L) { startupActivation.await() }
         loadHome()
     }
 
     // The feed is the account's: signing in, out or across to another channel is a different Home,
     // and Recently Played only exists with an account behind it.
-    LaunchedEffect(youtubeSignedIn, activeAccountId) {
-        val identity = "${DesktopYouTubeAuth.isSignedIn}/${DesktopAccounts.activeAccountId()}"
+    LaunchedEffect(youtubeSignedIn, activeAccountId, activeProfileId) {
+        val identity = "${DesktopYouTubeAuth.isSignedIn}/${DesktopAccounts.activeAccountId()}/${DesktopAccounts.activeProfileId()}"
         if (homeIdentity != null && identity != homeIdentity) loadHome()
     }
 
@@ -3591,7 +3621,6 @@ fun BitChordDesktopApp() {
      * channel, signing out.
      */
     LaunchedEffect(activeAccountId, activeProfileId, sessionRevision) {
-        youtubeSignedIn = DesktopYouTubeAuth.isSignedIn
         if (!DesktopYouTubeAuth.isSignedIn) {
             libraryState = UiState.Success(LibraryPage(emptyList(), emptyList(), emptyList()))
             return@LaunchedEffect
@@ -3633,9 +3662,6 @@ fun BitChordDesktopApp() {
             },
             onFailure = { libraryState = UiState.Error(it.message ?: "Could not load your library") },
         )
-        // A session refused mid-flight is dropped by the request itself, so the answer to "are we
-        // signed in" is only settled once the call is over.
-        youtubeSignedIn = DesktopYouTubeAuth.isSignedIn
     }
 
     fun here() = DesktopNavEntry(
@@ -4980,9 +5006,15 @@ fun BitChordDesktopApp() {
                             activeProfileId = activeProfileId,
                             busy = signInBusy != null,
                             onSelect = { account, profile ->
-                                DesktopAccounts.select(account.accountId, profile.profileId)
-                                activeAccountId = account.accountId
-                                activeProfileId = profile.profileId
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        DesktopAccounts.select(account.accountId, profile.profileId)
+                                        DesktopAccounts.activate()
+                                    }
+                                    activeAccountId = account.accountId
+                                    activeProfileId = profile.profileId
+                                    sessionRevision++
+                                }
                             },
                             onAddAccount = { overlays.accounts = false; overlays.signIn = true },
                             onRemoveAccount = { account ->

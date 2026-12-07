@@ -115,23 +115,32 @@ object Innertube {
 
     private const val TAG = "BitChord"
 
+    /** Optional host hook notified when Google's shell explicitly reports the active cookie signed out. */
+    @Volatile
+    var onSessionInvalidated: (() -> Unit)? = null
+
+    private val sessionStateLock = Any()
+
     /** Session cookie captured by the login WebView; null = browse as guest. */
+    @Volatile
     var cookie: String? = null
         set(value) {
-            if (field != value) {
-                // Both belong to the session that just left. A scope kept across
-                // a sign-in would credit the new account's plays to the old one,
-                // and a visitor id minted under the old session is not bound to
-                // the new one — see [SessionScope] and [visitorData].
-                scope = null
-                visitorData = null
-                visitorDataIsSessionBound = false
-                // The chosen channel belonged to the account that just left.
-                // A `dataSyncId` from one login sent under another's cookie is
-                // answered with 401 on every request, so it goes with it.
-                channelOverride = null
+            synchronized(sessionStateLock) {
+                if (field != value) {
+                    // Both belong to the session that just left. A scope kept across
+                    // a sign-in would credit the new account's plays to the old one,
+                    // and a visitor id minted under the old session is not bound to
+                    // the new one — see [SessionScope] and [visitorData].
+                    scope = null
+                    visitorData = null
+                    visitorDataIsSessionBound = false
+                    // The chosen channel belonged to the account that just left.
+                    // A `dataSyncId` from one login sent under another's cookie is
+                    // answered with 401 on every request, so it goes with it.
+                    channelOverride = null
+                }
+                field = value
             }
-            field = value
         }
 
     /**
@@ -242,7 +251,41 @@ object Innertube {
         val pageId: String?,
         val authUser: String,
         val clientVersion: String?,
+        val signedIn: Boolean = true,
     )
+
+    private data class AuthSnapshot(
+        val cookie: String?,
+        val sapisid: String?,
+        val session: SessionScope?,
+        val override: ChannelSelection?,
+        val clientVersion: String,
+    )
+
+    internal fun effectiveOnBehalfOfUserSnapshot(): String? {
+        val snap = snapshotAuthForRequest()
+        return if (snap.cookie != null && snap.sapisid != null) {
+            dataSyncIdFor(snap.session, snap.override)
+        } else {
+            null
+        }
+    }
+
+    private fun snapshotAuthForRequest(): AuthSnapshot = synchronized(sessionStateLock) {
+        val rawCookie = cookie?.takeIf { it.isNotBlank() }
+        val sap = rawCookie?.let(::sapisidFrom)
+        val curScope = scope
+        val shellSignedOut = curScope != null && !curScope.signedIn
+        val activeCookie = if (rawCookie != null && sap != null && !shellSignedOut) rawCookie else null
+        val activeOverride = if (activeCookie != null) channelOverride else null
+        AuthSnapshot(
+            cookie = activeCookie,
+            sapisid = if (activeCookie != null) sap else null,
+            session = curScope,
+            override = activeOverride,
+            clientVersion = webRemixVersion,
+        )
+    }
 
     @Volatile
     private var scope: SessionScope? = null
@@ -275,21 +318,45 @@ object Innertube {
     @Volatile
     private var channelOverride: ChannelSelection? = null
 
+    /** Atomically switches cookie and channel override together so concurrent requests never mix states. */
+    fun applySession(
+        cookie: String?,
+        pageId: String?,
+        dataSyncId: String?,
+        authUser: String? = null,
+    ) {
+        synchronized(sessionStateLock) {
+            this.cookie = cookie
+            channelOverride = if (cookie.isNullOrBlank() || (pageId == null && dataSyncId == null)) {
+                null
+            } else {
+                ChannelSelection(pageId, dataSyncId, authUser)
+            }
+            Log.d(
+                TAG,
+                "applied session hasCookie=${!cookie.isNullOrBlank()} pageId=${pageId ?: "none"} " +
+                    "authUser=${authUser ?: "as-is"} (override=${channelOverride != null})",
+            )
+        }
+    }
+
     /**
      * Act as this channel from now on; both null goes back to the shell's
      * default. Takes effect on the next request — nothing is cached from it.
      */
     fun selectChannel(pageId: String?, dataSyncId: String?, authUser: String? = null) {
-        channelOverride = if (pageId == null && dataSyncId == null) {
-            null
-        } else {
-            ChannelSelection(pageId, dataSyncId, authUser)
+        synchronized(sessionStateLock) {
+            channelOverride = if (cookie.isNullOrBlank() || (pageId == null && dataSyncId == null)) {
+                null
+            } else {
+                ChannelSelection(pageId, dataSyncId, authUser)
+            }
+            Log.d(
+                TAG,
+                "acting as channel pageId=${pageId ?: "none"} authUser=${authUser ?: "as-is"} " +
+                    "(override=${channelOverride != null})",
+            )
         }
-        Log.d(
-            TAG,
-            "acting as channel pageId=${pageId ?: "none"} authUser=${authUser ?: "as-is"} " +
-                "(override=${channelOverride != null})",
-        )
     }
 
     /**
@@ -339,9 +406,9 @@ object Innertube {
         Log.d(TAG, "adopted page scope: pageId=${pageId ?: "none"} authUser=${authUser ?: "0"}")
     }
 
-    /** The brand channel to send, chosen one first. */
-    private fun pageIdFor(session: SessionScope?): String? =
-        (channelOverride ?: return session?.pageId).pageId
+    /** The brand channel to send, chosen one first. Never active without a signable cookie. */
+    private fun pageIdFor(session: SessionScope?, override: ChannelSelection?): String? =
+        if (session?.signedIn == false) null else (override ?: return session?.pageId).pageId
 
     /**
      * The account to send as `onBehalfOfUser`, chosen one first.
@@ -351,12 +418,18 @@ object Innertube {
      * channel's [pageId] describes an account/page combination that doesn't
      * exist.
      */
-    private fun dataSyncIdFor(session: SessionScope?): String? =
-        (channelOverride ?: return session?.dataSyncId).dataSyncId
+    private fun dataSyncIdFor(session: SessionScope?, override: ChannelSelection?): String? =
+        if (session?.signedIn == false) null else (override ?: return session?.dataSyncId).dataSyncId
 
     /** Which account in the cookie jar, chosen channel's first. */
-    private fun authUserFor(session: SessionScope?): String =
-        channelOverride?.authUser ?: session?.authUser ?: "0"
+    private fun authUserFor(session: SessionScope?, override: ChannelSelection?): String =
+        override?.authUser ?: session?.authUser ?: "0"
+
+    private fun pageIdFor(session: SessionScope?): String? = pageIdFor(session, channelOverride)
+
+    private fun dataSyncIdFor(session: SessionScope?): String? = dataSyncIdFor(session, channelOverride)
+
+    private fun authUserFor(session: SessionScope?): String = authUserFor(session, channelOverride)
 
     /**
      * The WEB_REMIX version to claim, live if the shell has been read.
@@ -411,11 +484,28 @@ object Innertube {
         }
     }
 
-    /** Re-read request context once after an authenticated rejection. */
-    suspend fun refreshSessionScope() {
-        if (cookie == null) return
+    /** Re-read request context once after an authenticated rejection. Returns true if session remains signed in. */
+    suspend fun refreshSessionScope(): Boolean {
+        val currentCookie = cookie ?: return false
         scopeLock.withLock { scope = null }
         ensureSessionScope()
+        val refreshed = scope
+        if (refreshed != null && !refreshed.signedIn && cookie == currentCookie) {
+            Log.w(TAG, "stored session was signed out by server shell; clearing invalid session state")
+            applySession(null, null, null, null)
+            onSessionInvalidated?.invoke()
+            return false
+        }
+        if (refreshed != null && refreshed.signedIn) {
+            synchronized(sessionStateLock) {
+                val curOverride = channelOverride
+                if (curOverride != null && curOverride.pageId.isNullOrBlank() && !refreshed.dataSyncId.isNullOrBlank()) {
+                    channelOverride = ChannelSelection(null, refreshed.dataSyncId, refreshed.authUser)
+                }
+            }
+            return true
+        }
+        return cookie != null
     }
 
     /**
@@ -442,8 +532,9 @@ object Innertube {
         val clientVersion = CONFIG_CLIENT_VERSION.find(html)?.groupValues?.get(1)
         if (!signedIn) {
             Log.w(TAG, "music.youtube.com served a signed-out shell; not scoping requests")
-            // Still worth the client version — that part is true either way.
-            return clientVersion?.let { SessionScope(null, null, "0", it) }
+            // Preserve client version while explicitly marking the shell signed-out so
+            // stale channel overrides cannot leak `onBehalfOfUser` into requests.
+            return SessionScope(null, null, "0", clientVersion, signedIn = false)
         }
 
         val pageId = CONFIG_PAGE_ID.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
@@ -1213,8 +1304,7 @@ object Innertube {
         // through it. Waiting here makes restoration process-wide rather than
         // a special case implemented by whichever screen happened to open.
         if (cookie != null) ensureSessionScope()
-        val session = scope
-        val clientVersion = webRemixVersion
+        val (authCookie, authSapisid, session, override, clientVersion) = snapshotAuthForRequest()
         val response = withRetry {
             client.post("$MUSIC_BASE/$endpoint") {
                 contentType(ContentType.Application.Json)
@@ -1231,14 +1321,11 @@ object Innertube {
                 header("X-YouTube-Client-Name", WEB_REMIX_CLIENT_ID)
                 header("X-YouTube-Client-Version", clientVersion)
                 visitorData?.let { header("X-Goog-Visitor-Id", it) }
-                cookie?.let { c ->
-                    header("Cookie", c)
-                    // Which account in the jar, and which brand channel of it.
-                    // Both were fixed at "the first one" before — see
-                    // [SessionScope].
-                    header("X-Goog-AuthUser", authUserFor(session))
-                    pageIdFor(session)?.let { header("X-Goog-PageId", it) }
-                    sapisidFrom(c)?.let { header("Authorization", sapisidHash(it)) }
+                if (authCookie != null && authSapisid != null) {
+                    header("Cookie", authCookie)
+                    header("X-Goog-AuthUser", authUserFor(session, override))
+                    pageIdFor(session, override)?.let { header("X-Goog-PageId", it) }
+                    header("Authorization", sapisidHash(authSapisid))
                 }
                 setBody(
                     buildJsonObject {
@@ -1253,11 +1340,11 @@ object Innertube {
                             putJsonObject("user") {
                                 put("lockedSafetyMode", false)
                                 // Only ever a value read back from a shell that
-                                // said it was signed in: Google answers an
-                                // `onBehalfOfUser` it cannot tie to the cookie
-                                // with 401, so a guess here would take the
-                                // whole app down rather than just history.
-                                dataSyncIdFor(session)?.let { put("onBehalfOfUser", it) }
+                                // said it was signed in AND paired with a valid signable cookie:
+                                // Google answers an unmatched `onBehalfOfUser` with 401.
+                                if (authCookie != null && authSapisid != null) {
+                                    dataSyncIdFor(session, override)?.let { put("onBehalfOfUser", it) }
+                                }
                             }
                             putJsonObject("request") { put("useSsl", true) }
                         }

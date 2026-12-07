@@ -15,11 +15,13 @@ import com.music.bitchord.desktop.edgedrop.EdgeDropSettings
 import com.music.bitchord.desktop.edgedrop.EdgeDropStickProbe
 import com.music.bitchord.desktop.edgedrop.EdgeDropStore
 import com.music.bitchord.desktop.edgedrop.EdgeDropUrlParser
+import com.music.bitchord.desktop.edgedrop.EdgeFileEntry
 import com.music.bitchord.desktop.edgedrop.EdgeFilterType
 import com.music.bitchord.desktop.edgedrop.EdgeImageEntry
 import com.music.bitchord.desktop.edgedrop.EdgeItemKind
 import com.music.bitchord.desktop.edgedrop.EdgeWorkArea
 import com.music.bitchord.desktop.edgedrop.MergeOutcome
+import com.music.bitchord.desktop.edgedrop.PasteStep
 import com.music.bitchord.desktop.edgedrop.SeamTrackerState
 import com.music.bitchord.desktop.edgedrop.StickEdge
 import com.music.bitchord.desktop.edgedrop.computeEffectiveTopDockHeightDp
@@ -436,6 +438,7 @@ class EdgeDropTest {
         val img3 = solidImage(480, 40, 0x1E88E5)
         val stitched = EdgeDropMultiSelect.stitchImagesVertically(listOf(img1, img2, img3), gapPx = 10, paddingPx = 10)
         assertNotNull(stitched)
+        assertEquals(java.awt.image.BufferedImage.TYPE_INT_RGB, stitched.type)
         assertTrue(stitched.height > 120)
         val cx = stitched.width / 2
         val topRgb = stitched.getRGB(cx, 25) and 0xFFFFFF
@@ -444,5 +447,101 @@ class EdgeDropTest {
         assertEquals(0xE53935, topRgb)
         assertEquals(0x43A047, midRgb)
         assertEquals(0x1E88E5, botRgb)
+    }
+
+    @Test
+    fun orderedPasteStepsExpandImagesCollectionsAndImageFilesInOrder() {
+        val dir = createTempDirectory("edgedrop-multi-paste")
+        try {
+            val img1Path = dir.resolve("one.png").also { Files.write(it, byteArrayOf(1, 2, 3)) }
+            val img2Path = dir.resolve("two.png").also { Files.write(it, byteArrayOf(4, 5, 6)) }
+            val img3Path = dir.resolve("three.webp").also { Files.write(it, byteArrayOf(7, 8, 9)) }
+            val img4Path = dir.resolve("four.jpg").also { Files.write(it, byteArrayOf(10, 11, 12)) }
+            val pdfPath = dir.resolve("notes.pdf").also { Files.write(it, byteArrayOf(13, 14, 15)) }
+
+            val item1 = EdgeDropItem(
+                id = "i1",
+                kind = EdgeItemKind.IMAGE,
+                capturedAtMs = 1000L,
+                images = listOf(EdgeImageEntry(imageId = "img1", width = 10, height = 10, bytes = 3)),
+            )
+            val item2 = EdgeDropItem(
+                id = "i2",
+                kind = EdgeItemKind.IMAGE_COLLECTION,
+                capturedAtMs = 2000L,
+                images = listOf(
+                    EdgeImageEntry(imageId = "img2", width = 10, height = 10, bytes = 3),
+                    EdgeImageEntry(imageId = "img3", ext = "webp", width = 10, height = 10, bytes = 3),
+                ),
+            )
+            val item3OnlyImageFile = EdgeDropItem(
+                id = "i3",
+                kind = EdgeItemKind.FILES,
+                capturedAtMs = 3000L,
+                files = listOf(EdgeFileEntry(name = "four.jpg", path = img4Path.toString(), ext = "jpg", isImage = true)),
+            )
+            val item4WithPdf = EdgeDropItem(
+                id = "i4",
+                kind = EdgeItemKind.FILES,
+                capturedAtMs = 4000L,
+                files = listOf(EdgeFileEntry(name = "notes.pdf", path = pdfPath.toString(), ext = "pdf", isImage = false)),
+            )
+            val item5Text = EdgeDropItem(
+                id = "i5",
+                kind = EdgeItemKind.TEXT,
+                capturedAtMs = 5000L,
+                text = "halo dunia",
+            )
+
+            assertTrue(EdgeDropMultiSelect.isPureImageItem(item1))
+            assertTrue(EdgeDropMultiSelect.isPureImageItem(item2))
+            assertTrue(EdgeDropMultiSelect.isPureImageItem(item3OnlyImageFile))
+            assertFalse(EdgeDropMultiSelect.isPureImageItem(item4WithPdf))
+            assertFalse(EdgeDropMultiSelect.isPureImageItem(item5Text))
+
+            val resolvedMap = mapOf(
+                "img1" to img1Path,
+                "img2" to img2Path,
+                "img3" to img3Path,
+            )
+            val steps = EdgeDropMultiSelect.buildOrderedPasteSteps(
+                ordered = listOf(item3OnlyImageFile, item2, item1, item4WithPdf, item5Text),
+                resolveStoredImage = { id, _ -> resolvedMap[id] },
+                resolveFullText = { id -> if (id == "i5") "halo dunia" else "" },
+            )
+
+            assertEquals(6, steps.size)
+            assertEquals(PasteStep.ImagePath(img4Path, "i3"), steps[0])
+            assertEquals(PasteStep.ImagePath(img2Path, "i2"), steps[1])
+            assertEquals(PasteStep.ImagePath(img3Path, "i2"), steps[2])
+            assertEquals(PasteStep.ImagePath(img1Path, "i1"), steps[3])
+            assertEquals(PasteStep.FileList(listOf(pdfPath), "i4"), steps[4])
+            assertEquals(PasteStep.Text("halo dunia", "i5"), steps[5])
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stagingDifferentImagesWithSameTimestampProducesDistinctFiles() {
+        val dir = createTempDirectory("edgedrop-stage-uniq")
+        val store = EdgeDropStore(rootDir = dir, encryptAtRest = false)
+        store.initialize()
+        try {
+            val e1 = store.stageImageBytes(byteArrayOf(1, 2, 3, 4), "png", 10, 10, "screenshot")
+            val e2 = store.stageImageBytes(byteArrayOf(9, 8, 7, 6), "png", 10, 10, "screenshot")
+            val i1 = store.addImage(e1)
+            val i2 = store.addImage(e2)
+            assertNotNull(i1)
+            assertNotNull(i2)
+
+            val staged1 = store.stageFilesForTransfer(DragSubRequest(itemId = i1.id)).single()
+            val staged2 = store.stageFilesForTransfer(DragSubRequest(itemId = i2.id)).single()
+            assertTrue(staged1 != staged2, "Distinct images must stage to distinct paths")
+            assertTrue(Files.mismatch(staged1, staged2) >= 0L)
+        } finally {
+            store.shutdown()
+            dir.toFile().deleteRecursively()
+        }
     }
 }

@@ -582,6 +582,7 @@ private fun LyricTextSizeSettingBlock(
             color = Color.White,
             fontSize = if (compact) 12.sp else 13.sp,
             fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
         )
         if (!compact) {
             Text(

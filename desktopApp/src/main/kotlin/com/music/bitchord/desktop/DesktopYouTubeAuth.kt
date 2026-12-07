@@ -2,6 +2,9 @@ package com.music.bitchord.desktop
 
 import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.innertube.StreamResolver
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -24,9 +27,16 @@ internal object DesktopYouTubeAuth {
         val dataSyncId: String? = null,
     )
 
+    private val _signedInFlow = MutableStateFlow(false)
+    val signedInFlow: StateFlow<Boolean> = _signedInFlow.asStateFlow()
+
     @Volatile
     var session: Session? = null
         private set
+
+    init {
+        Innertube.onSessionInvalidated = { adopt(null) }
+    }
 
     /** Whether requests will be made as somebody rather than as nobody. */
     val isSignedIn: Boolean get() = session != null
@@ -35,21 +45,28 @@ internal object DesktopYouTubeAuth {
     fun environmentCookie(): String? =
         System.getenv("BITCHORD_YTMUSIC_COOKIE")?.trim()?.takeIf { it.isNotBlank() }
 
+    @Synchronized
     fun adopt(value: Session?) {
-        if (session == value) return
-        session = value
+        val usable = value?.takeIf { signingSecret(it.cookie) != null }
+        if (session == usable && _signedInFlow.value == (usable != null)) return
+        session = usable
+        _signedInFlow.value = usable != null
         // The YouTube Music client is the phone's, shared; it signs with this
-        // cookie and addresses this channel.
-        Innertube.cookie = value?.cookie
-        Innertube.selectChannel(value?.pageId, value?.dataSyncId, value?.authUser)
+        // cookie and addresses this channel atomically.
+        Innertube.applySession(
+            cookie = usable?.cookie,
+            pageId = usable?.pageId,
+            dataSyncId = usable?.dataSyncId,
+            authUser = usable?.authUser,
+        )
         // A new session means a new player config and PoToken binding, as on the phone.
         StreamResolver.onSessionChanged()
         DesktopTrackLog.log(
-            if (value == null) {
+            if (usable == null) {
                 "youtube: signed out; requests are anonymous again"
             } else {
-                "youtube: signed in, acting as authUser=${value.authUser}" +
-                    (value.pageId?.let { " pageId=$it" } ?: " on the personal channel")
+                "youtube: signed in, acting as authUser=${usable.authUser}" +
+                    (usable.pageId?.let { " pageId=$it" } ?: " on the personal channel")
             },
         )
     }

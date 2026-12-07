@@ -16,7 +16,6 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import javax.imageio.ImageIO
 
 /**
  * Background clipboard watcher modelled after Edge-Drop's ClipboardWatcher + formats.ts:
@@ -36,8 +35,13 @@ class EdgeDropClipboardWatcher(
     private var pollTask: ScheduledFuture<*>? = null
     private var settleTask: ScheduledFuture<*>? = null
 
+    private val pauseLock = Any()
     @Volatile
     private var paused = false
+    @Volatile
+    private var batchLockCount = 0
+    @Volatile
+    private var pauseGeneration = 0L
     @Volatile
     private var reading = false
     @Volatile
@@ -77,12 +81,68 @@ class EdgeDropClipboardWatcher(
     }
 
     fun setPaused(value: Boolean) {
-        paused = value
-        if (value) {
-            settleTask?.cancel(false)
-            settleTask = null
+        synchronized(pauseLock) {
+            paused = value
+            if (value) {
+                settleTask?.cancel(false)
+                settleTask = null
+            } else {
+                seedSignature()
+            }
+        }
+    }
+
+    /** Holds clipboard monitoring paused across an entire multi-item paste batch without mid-batch unpause races. */
+    fun beginSelfWriteBatch() {
+        synchronized(pauseLock) {
+            batchLockCount++
+            pauseGeneration++
+            setPaused(true)
+        }
+    }
+
+    fun endSelfWriteBatch(settleDelayMs: Long = 450L) {
+        val genToCheck: Long = synchronized(pauseLock) {
+            batchLockCount = (batchLockCount - 1).coerceAtLeast(0)
+            if (batchLockCount > 0) return
+            pauseGeneration
+        }
+        scheduler.schedule({
+            synchronized(pauseLock) {
+                if (batchLockCount == 0 && pauseGeneration == genToCheck) {
+                    invalidateSignature()
+                    setPaused(false)
+                }
+            }
+        }, settleDelayMs, TimeUnit.MILLISECONDS)
+    }
+
+    private inline fun withSelfWrite(managePause: Boolean, action: () -> Boolean): Boolean {
+        val genToCheck: Long? = if (managePause) {
+            synchronized(pauseLock) {
+                pauseGeneration++
+                setPaused(true)
+                pauseGeneration
+            }
         } else {
-            seedSignature()
+            null
+        }
+        return try {
+            action()
+        } catch (t: Throwable) {
+            DesktopTrackLog.log("EdgeDrop clipboard write failed: ${t.message}")
+            false
+        } finally {
+            if (genToCheck != null) {
+                scheduler.schedule({
+                    synchronized(pauseLock) {
+                        if (batchLockCount == 0 && pauseGeneration == genToCheck) {
+                            invalidateSignature()
+                            setPaused(false)
+                        }
+                    }
+                }, 380L, TimeUnit.MILLISECONDS)
+            }
         }
     }
 
@@ -273,62 +333,65 @@ class EdgeDropClipboardWatcher(
         return trimmedText.length <= 200
     }
 
-    fun writeTextToClipboard(text: String, bypassRecord: Boolean = true): Boolean {
-        if (bypassRecord) setPaused(true)
-        return try {
-            val selection = StringSelection(text)
-            Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, null)
-            true
-        } catch (t: Throwable) {
-            DesktopTrackLog.log("EdgeDrop writeText failed: ${t.message}")
-            false
-        } finally {
-            if (bypassRecord) {
-                scheduler.schedule({
-                    invalidateSignature()
-                    setPaused(false)
-                }, 350L, TimeUnit.MILLISECONDS)
-            }
-        }
+    fun writeTextToClipboard(
+        text: String,
+        bypassRecord: Boolean = true,
+        managePause: Boolean = true,
+    ): Boolean = withSelfWrite(bypassRecord && managePause) {
+        setClipboardContentsWithRetry(StringSelection(text))
     }
 
     fun writeItemToClipboard(
         item: EdgeDropItem,
         subRequest: DragSubRequest? = null,
-    ): Boolean {
-        setPaused(true)
-        return try {
-            val ok = when {
-                subRequest?.subPath != null -> writeFilesToClipboardInternal(listOf(Path.of(subRequest.subPath)))
-                subRequest?.imageId != null -> writeImageFileToClipboardInternal(store.resolveImagePath(subRequest.imageId))
-                item.kind == EdgeItemKind.TEXT -> {
-                    val full = store.getFullText(item.id)
-                    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(full), null)
-                    true
-                }
-                item.kind == EdgeItemKind.FILES -> {
-                    val paths = item.files.map { Path.of(it.path) }.filter { java.nio.file.Files.exists(it) }
-                    if (paths.isEmpty()) false else writeFilesToClipboardInternal(paths)
-                }
-                item.kind == EdgeItemKind.IMAGE && item.images.size == 1 -> {
-                    writeImageFileToClipboardInternal(store.resolveImagePath(item.images.first().imageId, item.images.first().ext))
-                }
-                item.kind == EdgeItemKind.IMAGE_COLLECTION || item.images.size > 1 -> {
-                    val staged = store.stageFilesForTransfer(DragSubRequest(itemId = item.id))
-                    if (staged.isEmpty()) false else writeFilesToClipboardInternal(staged)
-                }
-                else -> false
+        managePause: Boolean = true,
+    ): Boolean = withSelfWrite(managePause) {
+        when {
+            subRequest?.subPath != null -> writeFilesToClipboardInternal(listOf(Path.of(subRequest.subPath)))
+            subRequest?.imageId != null -> writeImageFileToClipboardInternal(store.resolveImagePath(subRequest.imageId))
+            item.kind == EdgeItemKind.TEXT -> {
+                val full = store.getFullText(item.id)
+                setClipboardContentsWithRetry(StringSelection(full))
             }
-            ok
-        } catch (t: Throwable) {
-            DesktopTrackLog.log("EdgeDrop writeItem failed: ${t.message}")
-            false
-        } finally {
-            scheduler.schedule({
-                invalidateSignature()
-                setPaused(false)
-            }, 350L, TimeUnit.MILLISECONDS)
+            item.kind == EdgeItemKind.FILES -> {
+                val paths = item.files.map { Path.of(it.path) }.filter { java.nio.file.Files.exists(it) }
+                if (paths.isEmpty()) false else writeFilesToClipboardInternal(paths)
+            }
+            item.kind == EdgeItemKind.IMAGE && item.images.size == 1 -> {
+                writeImageFileToClipboardInternal(store.resolveImagePath(item.images.first().imageId, item.images.first().ext))
+            }
+            item.kind == EdgeItemKind.IMAGE_COLLECTION || item.images.size > 1 -> {
+                val staged = store.stageFilesForTransfer(DragSubRequest(itemId = item.id))
+                if (staged.isEmpty()) false else writeFilesToClipboardInternal(staged)
+            }
+            else -> false
         }
+    }
+
+    fun writeImageFileToClipboard(path: Path, managePause: Boolean = true): Boolean =
+        withSelfWrite(managePause) { writeImageFileToClipboardInternal(path) }
+
+    fun writeImageToClipboard(image: BufferedImage, managePause: Boolean = true): Boolean =
+        withSelfWrite(managePause) { writeBufferedImageToClipboardInternal(image) }
+
+    fun writeFileListToClipboard(paths: List<Path>, managePause: Boolean = true): Boolean =
+        withSelfWrite(managePause) { writeFilesToClipboardInternal(paths) }
+
+    private fun setClipboardContentsWithRetry(transferable: Transferable): Boolean {
+        var lastError: Throwable? = null
+        repeat(12) { attempt ->
+            try {
+                Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
+                return true
+            } catch (t: Throwable) {
+                lastError = t
+                if (attempt < 11) {
+                    runCatching { Thread.sleep(35L) }
+                }
+            }
+        }
+        DesktopTrackLog.log("EdgeDrop setClipboardContentsWithRetry failed after retries: ${lastError?.message}")
+        return false
     }
 
     private fun writeFilesToClipboardInternal(paths: List<Path>): Boolean {
@@ -344,57 +407,26 @@ class EdgeDropClipboardWatcher(
                 throw java.awt.datatransfer.UnsupportedFlavorException(flavor)
             }
         }
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
-        return true
+        return setClipboardContentsWithRetry(transferable)
     }
 
     private fun writeImageFileToClipboardInternal(path: Path?): Boolean {
         if (path == null || !java.nio.file.Files.isRegularFile(path)) return false
-        val img = ImageIO.read(path.toFile()) ?: return false
+        val img = EdgeDropMultiSelect.decodeBufferedImage(path) ?: return false
         return writeBufferedImageToClipboardInternal(img)
     }
 
     private fun writeBufferedImageToClipboardInternal(img: BufferedImage): Boolean {
+        val prepared = EdgeDropMultiSelect.toClipboardCompatibleImage(img)
         val transferable = object : Transferable {
             override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
             override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor
             override fun getTransferData(flavor: DataFlavor): Any {
-                if (flavor == DataFlavor.imageFlavor) return img
+                if (flavor == DataFlavor.imageFlavor) return prepared
                 throw java.awt.datatransfer.UnsupportedFlavorException(flavor)
             }
         }
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
-        return true
-    }
-
-    fun writeImageToClipboard(image: BufferedImage): Boolean {
-        setPaused(true)
-        return try {
-            writeBufferedImageToClipboardInternal(image)
-        } catch (t: Throwable) {
-            DesktopTrackLog.log("EdgeDrop writeImage failed: ${t.message}")
-            false
-        } finally {
-            scheduler.schedule({
-                invalidateSignature()
-                setPaused(false)
-            }, 350L, TimeUnit.MILLISECONDS)
-        }
-    }
-
-    fun writeFileListToClipboard(paths: List<Path>): Boolean {
-        setPaused(true)
-        return try {
-            writeFilesToClipboardInternal(paths)
-        } catch (t: Throwable) {
-            DesktopTrackLog.log("EdgeDrop writeFileList failed: ${t.message}")
-            false
-        } finally {
-            scheduler.schedule({
-                invalidateSignature()
-                setPaused(false)
-            }, 350L, TimeUnit.MILLISECONDS)
-        }
+        return setClipboardContentsWithRetry(transferable)
     }
 
     private fun peekCheapSignature(): String {

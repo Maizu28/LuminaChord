@@ -465,7 +465,7 @@ internal fun EdgeDropBladeContent(
             EdgeSelectionActionBar(
                 selectedCount = selectedIds.size,
                 isHorizontal = isHorizontal,
-                onApply = { EdgeDropManager.applyPasteCombined() },
+                onApply = { EdgeDropManager.applyPasteAllSelected() },
                 onOpenMenu = { EdgeDropManager.activeCardMenuId.value = selectedIds.lastOrNull() },
                 onDelete = { EdgeDropManager.deleteSelectedItems() },
                 onClear = { EdgeDropManager.clearSelection() },
@@ -2027,13 +2027,20 @@ private fun BoxScope.EdgeMultiSelectContextMenu(
     onDismiss: () -> Unit,
 ) {
     val allText = selected.all { it.kind == EdgeItemKind.TEXT }
-    val allImages = selected.all { it.kind == EdgeItemKind.IMAGE || it.kind == EdgeItemKind.IMAGE_COLLECTION }
+    val allImages = selected.all { EdgeDropMultiSelect.isPureImageItem(it) }
     val allNonText = selected.none { it.kind == EdgeItemKind.TEXT }
     val compatibleForStack = selected.count { it.kind != EdgeItemKind.TEXT } >= 2
     val hasOpenable = selected.any { it.kind != EdgeItemKind.TEXT || it.isUrl }
+    val totalImageCount = if (allImages) {
+        selected.sumOf { item ->
+            if (item.kind == EdgeItemKind.FILES) item.files.size.coerceAtLeast(1) else item.images.size.coerceAtLeast(1)
+        }
+    } else {
+        selected.size
+    }
     val applyLabel = when {
         allText -> "Apply — Paste Jadi 1 Teks (${selected.size})"
-        allImages -> "Apply — Paste Gabung 1 Gambar (${selected.size})"
+        allImages -> "Apply — Paste Semua Gambar (1→$totalImageCount)"
         allNonText -> "Apply — Paste Multi-File (${selected.size})"
         else -> "Apply — Paste Berurutan (1→${selected.size})"
     }
@@ -2047,7 +2054,7 @@ private fun BoxScope.EdgeMultiSelectContextMenu(
     ) {
         Surface(
             modifier = Modifier
-                .width(if (isHorizontal) 272.dp else 252.dp)
+                .width(if (isHorizontal) 284.dp else 252.dp)
                 .heightIn(max = if (isHorizontal) 204.dp else 440.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.dp, EdgeTheme.Divider, RoundedCornerShape(18.dp))
@@ -2069,7 +2076,17 @@ private fun BoxScope.EdgeMultiSelectContextMenu(
                 )
                 ContextMenuRow(Icons.Rounded.Check, applyLabel, accent = true) {
                     onDismiss()
-                    EdgeDropManager.applyPasteCombined(numberedText = false)
+                    EdgeDropManager.applyPasteAllSelected()
+                }
+                if (allImages) {
+                    ContextMenuRow(Icons.Rounded.Image, "Apply — Paste Gabung 1 Gambar ($totalImageCount)") {
+                        onDismiss()
+                        EdgeDropManager.applyPasteCombined(numberedText = false)
+                    }
+                    ContextMenuRow(Icons.Rounded.Layers, "Apply — Paste Multi-File ($totalImageCount)") {
+                        onDismiss()
+                        EdgeDropManager.applyPasteAsFileList()
+                    }
                 }
                 if (allText) {
                     ContextMenuRow(Icons.Rounded.ContentPaste, "Apply — Paste Bernomor (1. 2. 3.)") {
@@ -2077,7 +2094,7 @@ private fun BoxScope.EdgeMultiSelectContextMenu(
                         EdgeDropManager.applyPasteCombined(numberedText = true)
                     }
                 }
-                if (allImages || !allText) {
+                if (!allImages && allNonText) {
                     ContextMenuRow(Icons.Rounded.ContentPaste, "Apply — Paste Satu-per-Satu (1→${selected.size})") {
                         onDismiss()
                         EdgeDropManager.applyPasteSequential()

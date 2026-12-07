@@ -1282,13 +1282,17 @@ object YtMusicRepository {
         withContext(Dispatchers.IO) {
             runCatching { block() }.recoverCatching { failure ->
                 // Context cookies can rotate while a process is alive. Refresh
-                // once and retry; never loop or silently sign the listener out.
+                // once and retry; never loop or silently sign the listener out
+                // unless Google's shell explicitly reports the session signed out.
                 val rejected = failure.message?.contains("401") == true ||
                     failure.message?.contains("403") == true ||
                     failure.message?.contains("rejected", true) == true
                 if (!rejected || Innertube.cookie == null) throw failure
                 Log.w(TAG, "$label rejected; refreshing active session context once")
-                Innertube.refreshSessionScope()
+                val stillSignedIn = Innertube.refreshSessionScope()
+                if (!stillSignedIn && (label == "library" || label == "history" || label == "history:recent")) {
+                    throw failure
+                }
                 block()
             }
                 // runCatching catches Throwable, cancellation included, which

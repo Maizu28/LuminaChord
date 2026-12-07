@@ -13,7 +13,6 @@ import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import javax.imageio.ImageIO
 import kotlin.math.abs
 
 /**
@@ -401,6 +400,7 @@ object EdgeDropManager {
 
     private fun dispatchPasteShortcut(
         needRestore: Boolean,
+        targetHwnd: com.sun.jna.platform.win32.WinDef.HWND? = null,
         initialDelayMs: Long,
         settleAfterRestoreMs: Long,
         fallbackToast: String = "Disalin ke clipboard (tekan Ctrl+V untuk menempel)",
@@ -408,10 +408,10 @@ object EdgeDropManager {
         val win = overlayWindow
         scheduler.schedule({
             if (needRestore) {
-                EdgeDropWin32.restoreExternalForeground(win)
+                EdgeDropWin32.restoreWindowForeground(targetHwnd, win)
             }
             Thread.sleep(settleAfterRestoreMs)
-            if (DesktopPlatform.isWindows && !EdgeDropWin32.isOwnWindowForeground(win)) {
+            if (DesktopPlatform.isWindows && (!EdgeDropWin32.isOwnWindowForeground(win) || EdgeDropWin32.restoreWindowForeground(targetHwnd, win))) {
                 EdgeDropWin32.sendCtrlV()
             } else {
                 showToast(fallbackToast)
@@ -535,15 +535,55 @@ object EdgeDropManager {
         }
     }
 
+    /**
+     * Primary `Apply` action when items are selected:
+     * - Multiple texts -> joins in pick order `1..N`
+     * - Multiple images -> pastes all selected images `1 -> 2 -> 3 -> 4` (or `CF_HDROP` in Explorer)
+     * - Mixed / files -> `CF_HDROP` for pure file sets, sequential paste for mixed items
+     */
+    fun applyPasteAllSelected() {
+        val ordered = selectedItemsOrdered()
+        if (ordered.isEmpty()) return
+        val single = ordered.singleOrNull()
+        if (single != null) {
+            val isMultiItemStack = (single.kind == EdgeItemKind.IMAGE_COLLECTION && single.images.size > 1) ||
+                (single.kind == EdgeItemKind.FILES && single.files.size > 1)
+            if (!isMultiItemStack) {
+                autoPasteItem(single)
+                return
+            }
+        }
+        val allText = ordered.all { it.kind == EdgeItemKind.TEXT }
+        val allImages = ordered.all { EdgeDropMultiSelect.isPureImageItem(it) }
+        val allNonText = ordered.none { it.kind == EdgeItemKind.TEXT }
+        when {
+            allText -> applyPasteCombined(numberedText = false)
+            allImages -> {
+                if (EdgeDropWin32.isFileExplorerForeground(overlayWindow)) {
+                    applyPasteAsFileList()
+                } else {
+                    applyPasteSequential()
+                }
+            }
+            allNonText -> applyPasteAsFileList()
+            else -> applyPasteSequential()
+        }
+    }
+
     fun applyPasteCombined(numberedText: Boolean = false) {
         val ordered = selectedItemsOrdered()
         if (ordered.isEmpty()) return
         if (ordered.size == 1 && !numberedText) {
-            autoPasteItem(ordered.first())
-            return
+            val single = ordered.first()
+            val multiImagesInSingle = EdgeDropMultiSelect.isPureImageItem(single) &&
+                EdgeDropMultiSelect.resolveItemImagePaths(single) { id, ext -> store.resolveImagePath(id, ext) }.size > 1
+            if (!multiImagesInSingle) {
+                autoPasteItem(single)
+                return
+            }
         }
         val allText = ordered.all { it.kind == EdgeItemKind.TEXT }
-        val allImages = ordered.all { it.kind == EdgeItemKind.IMAGE || it.kind == EdgeItemKind.IMAGE_COLLECTION }
+        val allImages = ordered.all { EdgeDropMultiSelect.isPureImageItem(it) }
         val allNonText = ordered.none { it.kind == EdgeItemKind.TEXT }
         if (!allText && !allImages && !allNonText) {
             applyPasteSequential()
@@ -555,41 +595,135 @@ object EdgeDropManager {
             showToast("Gagal menyiapkan gabungan ${ordered.size} item")
             return
         }
-        val cfg = store.settings.value
-        if (cfg.movePastedToTop) {
-            ordered.asReversed().forEach { store.touch(it.id) }
-        }
+        touchOrderedInSettingsOrder(ordered)
         val win = overlayWindow
+        val targetHwnd = EdgeDropWin32.currentExternalForeground(win)
         val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
         closeDrawerImmediate()
-        dispatchPasteShortcut(needRestore = needRestore, initialDelayMs = 70L, settleAfterRestoreMs = 60L)
+        dispatchPasteShortcut(
+            needRestore = needRestore,
+            targetHwnd = targetHwnd,
+            initialDelayMs = 70L,
+            settleAfterRestoreMs = 60L,
+        )
+    }
+
+    fun applyPasteAsFileList() {
+        val ordered = selectedItemsOrdered()
+        if (ordered.isEmpty()) return
+        val paths = collectNonTextPathsInOrder(ordered)
+        if (paths.isEmpty()) {
+            applyPasteSequential()
+            return
+        }
+        if (!clipboardWatcher.writeFileListToClipboard(paths)) {
+            showToast("Gagal menyalin daftar file ke clipboard")
+            return
+        }
+        touchOrderedInSettingsOrder(ordered)
+        val win = overlayWindow
+        val targetHwnd = EdgeDropWin32.currentExternalForeground(win)
+        val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
+        closeDrawerImmediate()
+        dispatchPasteShortcut(
+            needRestore = needRestore,
+            targetHwnd = targetHwnd,
+            initialDelayMs = 70L,
+            settleAfterRestoreMs = 60L,
+        )
     }
 
     fun applyPasteSequential() {
         val ordered = selectedItemsOrdered()
         if (ordered.isEmpty()) return
+        val steps = EdgeDropMultiSelect.buildOrderedPasteSteps(
+            ordered = ordered,
+            resolveStoredImage = { id, ext -> store.resolveImagePath(id, ext) },
+            resolveFullText = { id -> store.getFullText(id) },
+        )
+        if (steps.isEmpty()) {
+            showToast("Konten terpilih sudah tidak tersedia")
+            return
+        }
+
         val win = overlayWindow
+        val targetHwnd = EdgeDropWin32.currentExternalForeground(win)
         val needRestore = EdgeDropWin32.isOwnWindowForeground(win) || keyboardHoldCount > 0
+        touchOrderedInSettingsOrder(ordered)
         closeDrawerImmediate()
+
         scheduler.schedule({
-            if (needRestore) {
-                EdgeDropWin32.restoreExternalForeground(win)
-            }
-            Thread.sleep(70L)
-            if (!DesktopPlatform.isWindows || EdgeDropWin32.isOwnWindowForeground(win)) {
-                showToast("Tidak bisa fokus ke jendela target")
-                return@schedule
-            }
-            for ((idx, item) in ordered.withIndex()) {
-                if (clipboardWatcher.writeItemToClipboard(item)) {
-                    Thread.sleep(130L)
+            clipboardWatcher.beginSelfWriteBatch()
+            try {
+                if (needRestore || EdgeDropWin32.isOwnWindowForeground(win)) {
+                    EdgeDropWin32.restoreWindowForeground(targetHwnd, win)
+                }
+                Thread.sleep(85L)
+                if (!DesktopPlatform.isWindows || (EdgeDropWin32.isOwnWindowForeground(win) && !EdgeDropWin32.restoreWindowForeground(targetHwnd, win))) {
+                    showToast("Tidak bisa fokus ke jendela target")
+                    return@schedule
+                }
+                for ((idx, step) in steps.withIndex()) {
+                    if (EdgeDropWin32.isOwnWindowForeground(win)) {
+                        EdgeDropWin32.restoreWindowForeground(targetHwnd, win)
+                    }
+                    val wrote = when (step) {
+                        is PasteStep.Text -> clipboardWatcher.writeTextToClipboard(
+                            text = step.text,
+                            bypassRecord = true,
+                            managePause = false,
+                        )
+                        is PasteStep.ImagePath -> clipboardWatcher.writeImageFileToClipboard(
+                            path = step.path,
+                            managePause = false,
+                        )
+                        is PasteStep.FileList -> clipboardWatcher.writeFileListToClipboard(
+                            paths = step.paths,
+                            managePause = false,
+                        )
+                    }
+                    if (!wrote) {
+                        DesktopTrackLog.log("EdgeDrop applyPasteSequential skipped step #$idx: write failed")
+                        continue
+                    }
+                    val settleMs = if (step is PasteStep.Text) 75L else 150L
+                    Thread.sleep(settleMs)
+                    if (EdgeDropWin32.isOwnWindowForeground(win)) {
+                        EdgeDropWin32.restoreWindowForeground(targetHwnd, win)
+                    }
                     EdgeDropWin32.sendCtrlV()
-                    if (idx + 1 < ordered.size) {
-                        Thread.sleep(180L)
+                    if (idx + 1 < steps.size) {
+                        val gapMs = if (step is PasteStep.Text) 150L else 520L
+                        Thread.sleep(gapMs)
                     }
                 }
+            } finally {
+                clipboardWatcher.endSelfWriteBatch(settleDelayMs = 500L)
             }
         }, 70L, TimeUnit.MILLISECONDS)
+    }
+
+    private fun touchOrderedInSettingsOrder(ordered: List<EdgeDropItem>) {
+        if (store.settings.value.movePastedToTop) {
+            ordered.asReversed().forEach { store.touch(it.id) }
+        }
+    }
+
+    private fun collectNonTextPathsInOrder(ordered: List<EdgeDropItem>): List<Path> {
+        val orderedPaths = ArrayList<Path>()
+        for (item in ordered) {
+            when (item.kind) {
+                EdgeItemKind.FILES -> item.files.forEach { f ->
+                    val p = Path.of(f.path)
+                    if (Files.exists(p)) orderedPaths.add(p)
+                }
+                EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                    orderedPaths.addAll(store.stageFilesForTransfer(DragSubRequest(itemId = item.id)))
+                }
+                EdgeItemKind.TEXT -> {}
+            }
+        }
+        return orderedPaths
     }
 
     fun mergeSelectedIntoStack() {
@@ -658,7 +792,7 @@ object EdgeDropManager {
 
     private fun writeCombinedPayloadToClipboard(ordered: List<EdgeDropItem>, numberedText: Boolean): Boolean {
         val allText = ordered.all { it.kind == EdgeItemKind.TEXT }
-        val allImages = ordered.all { it.kind == EdgeItemKind.IMAGE || it.kind == EdgeItemKind.IMAGE_COLLECTION }
+        val allImages = ordered.all { EdgeDropMultiSelect.isPureImageItem(it) }
         val allNonText = ordered.none { it.kind == EdgeItemKind.TEXT }
 
         if (allText) {
@@ -672,11 +806,11 @@ object EdgeDropManager {
         if (allImages) {
             val loadedImages = ArrayList<BufferedImage>()
             for (item in ordered) {
-                for (img in item.images) {
-                    val path = store.resolveImagePath(img.imageId, img.ext) ?: continue
-                    if (Files.isRegularFile(path)) {
-                        runCatching { ImageIO.read(path.toFile()) }.getOrNull()?.let { loadedImages.add(it) }
-                    }
+                val paths = EdgeDropMultiSelect.resolveItemImagePaths(item) { id, ext ->
+                    store.resolveImagePath(id, ext)
+                }
+                for (path in paths) {
+                    EdgeDropMultiSelect.decodeBufferedImage(path)?.let { loadedImages.add(it) }
                 }
             }
             val stitched = EdgeDropMultiSelect.stitchImagesVertically(loadedImages) ?: return false
@@ -684,19 +818,7 @@ object EdgeDropManager {
         }
 
         if (allNonText) {
-            val orderedPaths = ArrayList<Path>()
-            for (item in ordered) {
-                when (item.kind) {
-                    EdgeItemKind.FILES -> item.files.forEach { f ->
-                        val p = Path.of(f.path)
-                        if (Files.exists(p)) orderedPaths.add(p)
-                    }
-                    EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
-                        orderedPaths.addAll(store.stageFilesForTransfer(DragSubRequest(itemId = item.id)))
-                    }
-                    else -> {}
-                }
-            }
+            val orderedPaths = collectNonTextPathsInOrder(ordered)
             if (orderedPaths.isEmpty()) return false
             return clipboardWatcher.writeFileListToClipboard(orderedPaths)
         }

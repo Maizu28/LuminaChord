@@ -4,6 +4,8 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import com.music.bitchord.desktop.DesktopExternalLinks
@@ -11,6 +13,7 @@ import com.music.bitchord.desktop.DesktopPlatform
 import com.music.bitchord.desktop.DesktopTrackLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Color
 import java.awt.Desktop
 import java.awt.RenderingHints
@@ -18,13 +21,139 @@ import java.awt.image.BufferedImage
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
+import javax.imageio.ImageIO
 import kotlin.math.roundToInt
+
+internal sealed interface PasteStep {
+    val sourceItemId: String
+
+    data class Text(val text: String, override val sourceItemId: String) : PasteStep
+    data class ImagePath(val path: Path, override val sourceItemId: String) : PasteStep
+    data class FileList(val paths: List<Path>, override val sourceItemId: String) : PasteStep
+}
 
 /**
  * Pure selection, image collage stitching, horizontal wheel mapping, and OS open helpers
  * for Lumina Drop multi-select and context actions.
  */
 internal object EdgeDropMultiSelect {
+
+    private val CLIPBOARD_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "wbmp")
+
+    fun isImageExtension(ext: String): Boolean =
+        ext.trimStart('.').lowercase(Locale.ROOT) in CLIPBOARD_IMAGE_EXTENSIONS
+
+    fun isImageFilePath(path: Path): Boolean {
+        val name = path.fileName?.toString().orEmpty()
+        val dot = name.lastIndexOf('.')
+        return dot >= 0 && dot + 1 < name.length && isImageExtension(name.substring(dot + 1))
+    }
+
+    /** True when the item represents pure clipboard image(s) or exclusively image files. */
+    fun isPureImageItem(item: EdgeDropItem): Boolean = when (item.kind) {
+        EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> item.images.isNotEmpty()
+        EdgeItemKind.FILES -> item.files.isNotEmpty() && item.files.all { f ->
+            !f.isDirectory && (f.isImage || isImageExtension(f.ext) || isImageFilePath(Path.of(f.path)))
+        }
+        EdgeItemKind.TEXT -> false
+    }
+
+    /** Collects concrete file paths for an image/file item in display order (`1 -> 2 -> 3`). */
+    fun resolveItemImagePaths(
+        item: EdgeDropItem,
+        resolveStoredImage: (imageId: String, ext: String) -> Path?,
+    ): List<Path> = when (item.kind) {
+        EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION ->
+            item.images.mapNotNull { img -> resolveStoredImage(img.imageId, img.ext) }
+        EdgeItemKind.FILES ->
+            item.files.mapNotNull { f ->
+                val p = Path.of(f.path)
+                if (!f.isDirectory && (f.isImage || isImageFilePath(p))) p else null
+            }
+        EdgeItemKind.TEXT -> emptyList()
+    }
+
+    /** Expands ordered items (including stacks/collections) into discrete paste steps preserving `1, 2, 3, 4` order. */
+    fun buildOrderedPasteSteps(
+        ordered: List<EdgeDropItem>,
+        resolveStoredImage: (imageId: String, ext: String) -> Path?,
+        resolveFullText: (itemId: String) -> String,
+        fileExists: (Path) -> Boolean = { Files.exists(it) },
+    ): List<PasteStep> {
+        val steps = ArrayList<PasteStep>(ordered.size)
+        for (item in ordered) {
+            when (item.kind) {
+                EdgeItemKind.TEXT -> {
+                    val txt = resolveFullText(item.id)
+                    if (txt.isNotEmpty()) {
+                        steps.add(PasteStep.Text(txt, item.id))
+                    }
+                }
+                EdgeItemKind.IMAGE, EdgeItemKind.IMAGE_COLLECTION -> {
+                    for (img in item.images) {
+                        val path = resolveStoredImage(img.imageId, img.ext) ?: continue
+                        if (fileExists(path)) {
+                            steps.add(PasteStep.ImagePath(path, item.id))
+                        }
+                    }
+                }
+                EdgeItemKind.FILES -> {
+                    val nonImageGroup = ArrayList<Path>()
+                    fun flushNonImages() {
+                        if (nonImageGroup.isNotEmpty()) {
+                            steps.add(PasteStep.FileList(nonImageGroup.toList(), item.id))
+                            nonImageGroup.clear()
+                        }
+                    }
+                    for (f in item.files) {
+                        val p = Path.of(f.path)
+                        if (!fileExists(p)) continue
+                        if (!f.isDirectory && (f.isImage || isImageFilePath(p))) {
+                            flushNonImages()
+                            steps.add(PasteStep.ImagePath(p, item.id))
+                        } else {
+                            nonImageGroup.add(p)
+                        }
+                    }
+                    flushNonImages()
+                }
+            }
+        }
+        return steps
+    }
+
+    /** Decodes PNG/JPG/BMP/GIF as well as WebP/other Skiko-supported image files to AWT [BufferedImage]. */
+    fun decodeBufferedImage(path: Path): BufferedImage? {
+        if (!Files.isRegularFile(path)) return null
+        val fromImageIo = runCatching { ImageIO.read(path.toFile()) }.getOrNull()
+        if (fromImageIo != null) return fromImageIo
+        return runCatching {
+            val bytes = Files.readAllBytes(path)
+            val skia = SkiaImage.makeFromEncoded(bytes)
+            try {
+                skia.toComposeImageBitmap().toAwtImage()
+            } finally {
+                skia.close()
+            }
+        }.getOrNull()
+    }
+
+    /** Normalizes opaque images to [BufferedImage.TYPE_INT_RGB] for broad Windows CF_DIB clipboard compatibility. */
+    fun toClipboardCompatibleImage(image: BufferedImage): BufferedImage {
+        if (image.type == BufferedImage.TYPE_INT_RGB) return image
+        if (!image.colorModel.hasAlpha()) {
+            val rgb = BufferedImage(image.width.coerceAtLeast(1), image.height.coerceAtLeast(1), BufferedImage.TYPE_INT_RGB)
+            val g = rgb.createGraphics()
+            try {
+                g.drawImage(image, 0, 0, null)
+            } finally {
+                g.dispose()
+            }
+            return rgb
+        }
+        return image
+    }
 
     /**
      * Toggles [itemId] in [current] while preserving the user's pick order (1, 2, 3...).
@@ -107,7 +236,7 @@ internal object EdgeDropMultiSelect {
         val totalContentH = scaledDims.sumOf { it.second } + gapPx * (images.size - 1)
         val canvasH = (totalContentH + paddingPx * 2).coerceAtLeast(1)
 
-        val out = BufferedImage(canvasW, canvasH, BufferedImage.TYPE_INT_ARGB)
+        val out = BufferedImage(canvasW, canvasH, BufferedImage.TYPE_INT_RGB)
         val g = out.createGraphics()
         try {
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)

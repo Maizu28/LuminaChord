@@ -643,8 +643,8 @@ class EdgeDropStore(
     private fun stageSingleImageToTemp(img: EdgeImageEntry, capturedAtMs: Long, indexSuffix: Int?): Path? {
         val src = resolveImagePath(img.imageId, img.ext) ?: return null
         val fileName = formatImageFileName(img, capturedAtMs, indexSuffix)
-        val dest = resolveUniqueTempImagePath(fileName, src.let { Files.size(it) })
-        if (!Files.exists(dest) || Files.size(dest) != Files.size(src)) {
+        val dest = resolveUniqueTempImagePath(fileName, src)
+        if (!Files.exists(dest) || runCatching { Files.mismatch(src, dest) != -1L }.getOrDefault(true)) {
             runCatching { Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING) }.getOrNull() ?: return null
         }
         return dest
@@ -666,17 +666,20 @@ class EdgeDropStore(
         return "$base$suffix.$cleanExt"
     }
 
-    private fun resolveUniqueTempImagePath(fileName: String, expectedBytes: Long): Path {
+    private fun resolveUniqueTempImagePath(fileName: String, src: Path): Path {
         val base = fileName.substringBeforeLast('.')
         val ext = fileName.substringAfterLast('.', "png")
         var candidate = tempDir.resolve("$base.$ext")
         if (!Files.exists(candidate)) return candidate
-        if (expectedBytes > 0 && runCatching { Files.size(candidate) == expectedBytes }.getOrDefault(false)) {
+        if (runCatching { Files.mismatch(src, candidate) == -1L }.getOrDefault(false)) {
             return candidate
         }
         var n = 2
         while (Files.exists(candidate) && n < 1000) {
             candidate = tempDir.resolve("$base ($n).$ext")
+            if (Files.exists(candidate) && runCatching { Files.mismatch(src, candidate) == -1L }.getOrDefault(false)) {
+                return candidate
+            }
             n++
         }
         return candidate
@@ -1029,7 +1032,7 @@ class EdgeDropStore(
         }
 
         private fun decodeScaledBufferedImage(path: Path, maxEdge: Int): BufferedImage? = runCatching {
-            val raw = ImageIO.read(path.toFile()) ?: return null
+            val raw = EdgeDropMultiSelect.decodeBufferedImage(path) ?: return null
             val w = raw.width
             val h = raw.height
             if (w <= maxEdge && h <= maxEdge) return raw

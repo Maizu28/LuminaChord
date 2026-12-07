@@ -294,7 +294,8 @@ internal fun DesktopSignInDialog(
     LaunchedEffect(Unit) {
         profiles = withContext(Dispatchers.IO) {
             DesktopBrowserCookies.profiles().filterNot {
-                DesktopPlatform.isWindows && it.family == DesktopBrowserCookies.Family.CHROMIUM
+                (DesktopPlatform.isWindows || DesktopPlatform.isMac) &&
+                    it.family == DesktopBrowserCookies.Family.CHROMIUM
             }
         }
     }

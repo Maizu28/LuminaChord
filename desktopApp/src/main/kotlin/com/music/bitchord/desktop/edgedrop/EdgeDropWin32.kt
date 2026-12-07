@@ -85,6 +85,13 @@ object EdgeDropWin32 {
         "MultitaskingViewFrame",
     )
 
+    private val FILE_EXPLORER_CLASSES = setOf(
+        "CabinetWClass",
+        "ExploreWClass",
+        "Progman",
+        "WorkerW",
+    )
+
     private val IGNORED_PRIVACY_FORMATS = setOf(
         "clipboardviewerignore",
         "clipboard viewer ignore",
@@ -246,20 +253,45 @@ object EdgeDropWin32 {
         return fg.pointer == own.pointer
     }
 
-    fun restoreExternalForeground(ownWindow: Window?): Boolean {
-        if (!DesktopPlatform.isWindows) return false
-        val target = lastExternalHwnd ?: return false
+    fun currentExternalForeground(ownWindow: Window?): WinDef.HWND? {
+        if (!DesktopPlatform.isWindows) return null
+        val fg = runCatching { User32.INSTANCE.GetForegroundWindow() }.getOrNull()
         val own = getHwnd(ownWindow)
-        if (own != null && target.pointer == own.pointer) return false
+        if (fg != null && (own == null || fg.pointer != own.pointer)) {
+            lastExternalHwnd = fg
+            return fg
+        }
+        return lastExternalHwnd?.takeIf { own == null || it.pointer != own.pointer }
+    }
+
+    fun restoreWindowForeground(target: WinDef.HWND?, ownWindow: Window?): Boolean {
+        if (!DesktopPlatform.isWindows) return false
+        val hwnd = target ?: lastExternalHwnd ?: return false
+        val own = getHwnd(ownWindow)
+        if (own != null && hwnd.pointer == own.pointer) return false
 
         repeat(4) {
-            runCatching { User32.INSTANCE.SetForegroundWindow(target) }
-            Thread.sleep(28L)
             val current = runCatching { User32.INSTANCE.GetForegroundWindow() }.getOrNull()
-            if (current != null && current.pointer == target.pointer) return true
+            if (current != null && current.pointer == hwnd.pointer) return true
+            runCatching { User32.INSTANCE.SetForegroundWindow(hwnd) }
+            Thread.sleep(28L)
         }
-        return false
+        val after = runCatching { User32.INSTANCE.GetForegroundWindow() }.getOrNull()
+        return after != null && after.pointer == hwnd.pointer
     }
+
+    fun isFileExplorerForeground(ownWindow: Window?): Boolean {
+        if (!DesktopPlatform.isWindows) return false
+        val uExt = user32Ext ?: return false
+        val hwnd = currentExternalForeground(ownWindow) ?: return false
+        val buf = CharArray(256)
+        val len = runCatching { uExt.GetClassNameW(hwnd, buf, buf.size) }.getOrDefault(0)
+        if (len <= 0) return false
+        return String(buf, 0, len).trim() in FILE_EXPLORER_CLASSES
+    }
+
+    fun restoreExternalForeground(ownWindow: Window?): Boolean =
+        restoreWindowForeground(lastExternalHwnd, ownWindow)
 
     fun sendCtrlV(): Boolean {
         if (!DesktopPlatform.isWindows) return false
